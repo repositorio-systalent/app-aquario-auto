@@ -38,12 +38,11 @@ bool SensorModel::initSensors() {
 }
 
 void SensorModel::sincronizarNTPeAtualizarRTC() {
-  // Configura fuso horário de Brasília (UTC-3) e servidores NTP brasileiros
   configTime(-3 * 3600, 0, "a.st1.ntp.br", "b.st1.ntp.br", "pool.ntp.org");
   Serial.println("[RTC] Aguardando sincronizacao NTP...");
 
   struct tm timeinfo;
-  if (getLocalTime(&timeinfo, 5000)) { // Aguarda até 5 segundos
+  if (getLocalTime(&timeinfo, 5000)) {
     RtcDateTime ntpTime(
       timeinfo.tm_year + 1900,
       timeinfo.tm_mon + 1,
@@ -72,7 +71,20 @@ float SensorModel::getTemperatura() {
   return AquarioLogic::calcularTemperaturaNTC(rNtc);
 }
 
-static uint8_t falhasConsecutivasI2C = 0;
+void SensorModel::verificarRecuperacaoI2C(uint16_t dist) {
+  if (dist >= 8000) {
+    falhasConsecutivasI2C++;
+    if (falhasConsecutivasI2C >= 10) {
+      logPrintln("[I2C-RECUPERACAO] Barramento I2C travado (>=8000). Reinicializando sensores VL53L0X...");
+      falhasConsecutivasI2C = 0;
+      Wire.end();
+      delay(20);
+      initSensors();
+    }
+  } else if (dist > 0) {
+    falhasConsecutivasI2C = 0;
+  }
+}
 
 uint16_t SensorModel::getDistanciaAquario() {
   uint16_t dist = sensorAq.readRangeContinuousMillimeters();
@@ -80,19 +92,7 @@ uint16_t SensorModel::getDistanciaAquario() {
     delay(5);
     dist = sensorAq.readRangeContinuousMillimeters();
   }
-
-  if (dist >= 8000) {
-    falhasConsecutivasI2C++;
-    if (falhasConsecutivasI2C >= 10) {
-      logPrintln("[I2C-RECUPERACAO] Barramento I2C travado (8191). Reinicializando sensores VL53L0X...");
-      falhasConsecutivasI2C = 0;
-      Wire.end();
-      delay(20);
-      initSensors();
-    }
-  } else {
-    falhasConsecutivasI2C = 0;
-  }
+  verificarRecuperacaoI2C(dist);
   return dist;
 }
 
@@ -102,6 +102,7 @@ uint16_t SensorModel::getDistanciaReservatorio() {
     delay(5);
     dist = sensorRes.readRangeContinuousMillimeters();
   }
+  verificarRecuperacaoI2C(dist);
   return dist;
 }
 
@@ -114,17 +115,13 @@ float SensorModel::getVolumeAquario(const SystemConfig &config) {
 }
 
 float SensorModel::getVolumeReservatorio(const SystemConfig &config) {
-  uint16_t d = getDistanciaReservatorio();
-  if (d <= config.res_dist_max_mm) return config.res_volume_total_l;
-  if (d >= config.res_dist_min_mm) return 0.0;
-  float perc = (float)(config.res_dist_min_mm - d) / (float)(config.res_dist_min_mm - config.res_dist_max_mm);
+  float perc = getPercentualReservatorio(config) / 100.0f;
   return perc * config.res_volume_total_l;
 }
 
 float SensorModel::getPercentualReservatorio(const SystemConfig &config) {
-  float v = getVolumeReservatorio(config);
-  if (config.res_volume_total_l <= 0) return 0.0;
-  return (v / config.res_volume_total_l) * 100.0;
+  uint16_t d = getDistanciaReservatorio();
+  return AquarioLogic::calcularPercentualReservatorio(d, config.res_dist_max_mm, config.res_dist_min_mm);
 }
 
 String SensorModel::getDataHoraAtual() {
@@ -146,10 +143,8 @@ RtcDateTime SensorModel::getDateTimeAtual() {
 
 String SensorModel::formatarDataHora(uint32_t epoch) {
   if (epoch == 0) return "Nenhuma";
-  
-  // Passa o timestamp diretamente no construtor
+
   RtcDateTime dt(epoch);
-  
   char buf[25];
   snprintf(buf, sizeof(buf), "%02d/%02d/%04d %02d:%02d",
            dt.Day(), dt.Month(), dt.Year(), dt.Hour(), dt.Minute());

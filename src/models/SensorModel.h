@@ -11,6 +11,9 @@ private:
   VL53L0X sensorAq;
   VL53L0X sensorRes;
   RtcDS3231<TwoWire> rtc;
+  uint8_t falhasConsecutivasI2C = 0;
+
+  void verificarRecuperacaoI2C(uint16_t dist);
 
 public:
   SensorModel();

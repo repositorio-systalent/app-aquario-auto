@@ -212,16 +212,19 @@ void StorageModel::resetBootCounter(SystemConfig &config) {
 
 String StorageModel::readLogFile(const char* path) {
   if (!sdDisponivel || !SD.exists(path)) return "Nenhum registro encontrado no Cartao SD.";
-  
+
   File f = SD.open(path, FILE_READ);
   if (!f) return "Erro ao abrir arquivo no Cartao SD.";
 
   size_t tamanho = f.size();
+  size_t bytesParaLer = tamanho;
   if (tamanho > 4096) {
     f.seek(tamanho - 4096);
+    bytesParaLer = 4096;
   }
 
   String conteudo = "";
+  conteudo.reserve(bytesParaLer + 1);
   while (f.available()) {
     conteudo += (char)f.read();
   }
