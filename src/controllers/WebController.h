@@ -22,6 +22,7 @@ private:
   void handleBomba();
   void handleResetBoot();
   void handleNotFound();
+  void handleSaveConfigNivel();
   void handleSaveConfigTPA();
   void handleSaveConfigTemp();
   void handleSaveConfigWiFi();

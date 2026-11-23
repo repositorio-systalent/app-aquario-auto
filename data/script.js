@@ -1,4 +1,6 @@
 let pausarPolling = false;
+let ultimaDistAq = null;
+let cfgAqMaxMm = 140;
 
 function trocarTela(id) {
   document.getElementById('tela-dashboard').classList.add('hidden');
@@ -34,17 +36,45 @@ function toggleBomba(tipo) {
     fetch('/api/bomba?tipo=dreno&acao=' + (drenoLigado ? 'liga' : 'desliga'));
     if (drenoLigado) {
       segDreno = 0;
-      timerDrenoInterval = setInterval(() => { segDreno++; document.getElementById('timer_dreno').innerText = segDreno; }, 1000);
+      timerDrenoInterval = setInterval(() => {
+        segDreno++;
+        document.getElementById('timer_dreno').innerText = segDreno;
+      }, 1000);
     } else {
       clearInterval(timerDrenoInterval);
     }
   } else {
-    encheLigado = !encheLigado;
-    fetch('/api/bomba?tipo=enche&acao=' + (encheLigado ? 'liga' : 'desliga'));
-    if (encheLigado) {
-      segEnche = 0;
-      timerEncheInterval = setInterval(() => { segEnche++; document.getElementById('timer_enche').innerText = segEnche; }, 1000);
+    if (!encheLigado) {
+      // Validação preventiva no frontend: 1 cm (10 mm) acima do nível máximo tolerável (menor distância ao sensor)
+      const limiteCriticoMm = Math.max(0, cfgAqMaxMm - 10);
+      if (ultimaDistAq !== null && ultimaDistAq > 0 && ultimaDistAq < 2000 && ultimaDistAq <= limiteCriticoMm) {
+        alert(
+          '⚠️ ALERTA DE SEGURANÇA: Não é seguro ligar a bomba de enchimento!\n\n' +
+          'O nível atual da água (' + ultimaDistAq + ' mm) está 1 cm ou mais acima do nível máximo do aquário (' + cfgAqMaxMm + ' mm).'
+        );
+        return;
+      }
+
+      fetch('/api/bomba?tipo=enche&acao=liga')
+        .then(async r => {
+          const res = await r.json();
+          if (!r.ok || res.status === 'erro') {
+            alert('⚠️ ' + (res.mensagem || 'Bloqueado por segurança de nível!'));
+            return;
+          }
+          encheLigado = true;
+          segEnche = 0;
+          timerEncheInterval = setInterval(() => {
+            segEnche++;
+            document.getElementById('timer_enche').innerText = segEnche;
+          }, 1000);
+        })
+        .catch(() => {
+          alert('Erro de comunicação com o ESP32 ao tentar acionar a bomba de enchimento.');
+        });
     } else {
+      encheLigado = false;
+      fetch('/api/bomba?tipo=enche&acao=desliga');
       clearInterval(timerEncheInterval);
     }
   }
@@ -66,6 +96,8 @@ function carregarConfiguracoes() {
         document.getElementById('box_hora2').style.display = 'none';
       }
 
+      cfgAqMaxMm = cfg.aq_dist_max_mm;
+
       document.getElementById('cfg_hora1').value = cfg.tpa_hora1;
       document.getElementById('cfg_hora2').value = cfg.tpa_hora2;
       document.getElementById('cfg_aq_max').value = cfg.aq_dist_max_mm;
@@ -81,16 +113,28 @@ function carregarConfiguracoes() {
       document.getElementById('cfg_pausa_dreno').value = cfg.tempo_pausa_pos_dreno_seg;
       document.getElementById('cfg_estab_seg').value = cfg.tempo_estabilizacao_seg;
       document.getElementById('cfg_estab_tol').value = cfg.tolerancia_estabilizacao_mm;
+
+      // Controle Térmico
       document.getElementById('cfg_temp_ativo').checked = cfg.temp_controle_ativo;
       document.getElementById('cfg_temp_min_liga').value = cfg.temp_min_liga;
       document.getElementById('cfg_temp_min_desliga').value = cfg.temp_min_desliga;
       document.getElementById('cfg_temp_max_liga').value = cfg.temp_max_liga;
       document.getElementById('cfg_temp_max_desliga').value = cfg.temp_max_desliga;
+
+      // Ajustes do Nível da Água (Reposição por Evaporação)
+      const elNivelAtivo = document.getElementById('cfg_nivel_ativo');
+      if (elNivelAtivo) {
+        elNivelAtivo.checked = cfg.nivel_auto_ativo;
+        document.getElementById('cfg_nivel_hora').value = cfg.nivel_hora_validacao || '15:00';
+        document.getElementById('cfg_nivel_tol_mm').value = cfg.nivel_min_toleravel_mm || 10;
+      }
+      const refAqMax = document.getElementById('ref_aq_max_nivel');
+      if (refAqMax) refAqMax.innerText = cfg.aq_dist_max_mm;
     });
 }
 
 function salvarConfigTPA() {
-  pausarPolling = true; // Libera o ESP32 exclusivamente para o POST
+  pausarPolling = true;
   mostrarLoading('Gravando configurações no ESP32...');
 
   const periodicidade = document.getElementById('rad_2x').checked ? 2 : 1;
@@ -117,13 +161,54 @@ function salvarConfigTPA() {
     body: JSON.stringify(dados)
   })
   .then(r => r.json())
-  .then(res => {
+  .then(() => {
     mostrarLoading('Configurações salvas! Reiniciando ESP32 e recarregando página...');
     setTimeout(() => { location.reload(); }, 4000);
   })
   .catch(() => {
     mostrarLoading('Reiniciando ESP32 e reconectando...');
     setTimeout(() => { location.reload(); }, 4000);
+  });
+}
+
+function salvarConfigNivel() {
+  const tolMm = parseInt(document.getElementById('cfg_nivel_tol_mm').value);
+  const horaVal = document.getElementById('cfg_nivel_hora').value;
+
+  if (!horaVal) {
+    alert('Informe um horário válido para a verificação diária do nível.');
+    return;
+  }
+  if (isNaN(tolMm) || tolMm < 2 || tolMm > 100) {
+    alert('A queda máxima tolerável deve estar entre 2 mm e 100 mm.');
+    return;
+  }
+
+  pausarPolling = true;
+  mostrarLoading('Salvando ajustes do nível da água...');
+
+  const dadosNivel = {
+    nivel_auto_ativo: document.getElementById('cfg_nivel_ativo').checked,
+    nivel_hora_validacao: horaVal,
+    nivel_min_toleravel_mm: tolMm
+  };
+
+  fetch('/api/config_nivel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(dadosNivel)
+  })
+  .then(r => r.json())
+  .then(res => {
+    esconderLoading();
+    alert(res.mensagem || 'Ajustes do nível da água salvos com sucesso!');
+  })
+  .catch(() => {
+    esconderLoading();
+    alert('Erro ao salvar ajustes do nível da água.');
+  })
+  .finally(() => {
+    pausarPolling = false;
   });
 }
 
@@ -141,7 +226,7 @@ function salvarConfigWiFi() {
     body: JSON.stringify(dados)
   })
   .then(r => r.json())
-  .then(res => {
+  .then(() => {
     mostrarLoading('Configurações salvas! Reiniciando ESP32 e recarregando página...');
     setTimeout(() => { location.reload(); }, 5000);
   }).catch(() => {
@@ -185,8 +270,10 @@ function atualizarDashboard() {
   fetch('/api/status')
     .then(r => r.json())
     .then(data => {
+      ultimaDistAq = data.dist_aquario;
+
       document.getElementById('temp').innerText = data.temperatura.toFixed(1);
-      
+
       const stTermico = document.getElementById('status_termico');
       if (stTermico) {
         if (data.aquecedor_ligado) {
@@ -209,7 +296,6 @@ function atualizarDashboard() {
       document.getElementById('prox_tpa').innerText = data.proxima_tpa;
       document.getElementById('boots').innerText = data.boot_counter;
 
-      // --- BLOCO NOVO: EXIBE OU OCULTA O BOTÃO DE INTERROMPER TPA ---
       const cardTpaAtiva = document.getElementById('card-tpa-ativa');
       const btnExecutarTpa = document.getElementById('btn-executar-tpa');
       if (cardTpaAtiva) {
@@ -222,7 +308,6 @@ function atualizarDashboard() {
           if (btnExecutarTpa) btnExecutarTpa.classList.remove('hidden');
         }
       }
-      // -------------------------------------------------------------
 
       const alerta = document.getElementById('alerta_critico');
       if (data.nivel_critico || data.reservatorio_vazio) {
@@ -232,9 +317,11 @@ function atualizarDashboard() {
       }
 
       const liveAq = document.getElementById('live_dist_aq');
+      const liveAqNivel = document.getElementById('live_dist_aq_nivel');
       const liveRes = document.getElementById('live_dist_res');
       const liveTemp = document.getElementById('live_temp_cfg');
       if (liveAq) liveAq.innerText = data.dist_aquario;
+      if (liveAqNivel) liveAqNivel.innerText = data.dist_aquario;
       if (liveRes) liveRes.innerText = data.dist_reservatorio;
       if (liveTemp) liveTemp.innerText = data.temperatura.toFixed(1);
     })
@@ -271,13 +358,13 @@ function esconderLoading() {
 }
 
 function interromperTPA() {
-  if (!confirm('Deseja interromper imediatamente a TPA em andamento e desligar as bombas?')) return;
+  if (!confirm('Deseja interromper imediatamente a operação em andamento e desligar as bombas?')) return;
 
   pausarPolling = true;
   fetch('/api/tpa/abort', { method: 'POST' })
     .then(r => r.json())
     .then(() => {
-      alert('TPA interrompida! As bombas foram desligadas.');
+      alert('Operação interrompida! As bombas foram desligadas.');
     })
     .finally(() => {
       pausarPolling = false;
@@ -351,5 +438,4 @@ function salvarConfigTemp() {
   });
 }
 
-// Substitua o antigo setInterval(atualizarDashboard, 2000); por apenas:
 window.onload = atualizarDashboard;

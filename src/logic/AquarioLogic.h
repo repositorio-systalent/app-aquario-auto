@@ -179,4 +179,57 @@ inline uint32_t calcularProximoEpochTPA(
   return alvoH1 + 86400UL;
 }
 
+// ============================================================================
+// 4. CONTROLE AUTOMÁTICO DE NÍVEL (EVAPORAÇÃO) E TRAVA DE TRANSBORDO
+// ============================================================================
+
+// Retorna true se o nível atual ultrapassou 1 cm (10 mm) acima do nível cheio (distância menor)
+inline bool bloquearEnchimentoPorNivelAlto(
+    uint16_t distAqMm,
+    uint16_t aqDistMaxMm,
+    uint16_t margemSegurancaMm = 10) {
+  if (distAqMm == 0 || distAqMm >= 2000) return true; // Falha de sensor bloqueia por segurança
+  uint16_t limiteCriticoSuperiorMm = (aqDistMaxMm > margemSegurancaMm) ? (aqDistMaxMm - margemSegurancaMm) : 0;
+  return distAqMm <= limiteCriticoSuperiorMm;
+}
+
+// Avalia se chegou o horário diário de validar o nível e se ainda não foi validado hoje
+inline bool deveValidarNivelNoHorario(
+    bool controleAtivo,
+    bool operacaoEmAndamento,
+    uint32_t epochAtual,
+    int horaAtual,
+    int minAtual,
+    int horaAlvo,
+    int minAlvo,
+    uint32_t ultimaValidacaoEpoch) {
+  if (!controleAtivo || operacaoEmAndamento || epochAtual == 0) return false;
+
+  uint32_t segNoDiaAtual = (uint32_t)(horaAtual * 3600 + minAtual * 60);
+  uint32_t baseMeiaNoite = epochAtual - segNoDiaAtual;
+  uint32_t alvoHojeEpoch = baseMeiaNoite + (uint32_t)(horaAlvo * 3600 + minAlvo * 60);
+
+  // Ainda não chegou o horário configurado hoje
+  if (epochAtual < alvoHojeEpoch) return false;
+
+  // Já foi validado hoje (após ou no horário alvo de hoje)
+  if (ultimaValidacaoEpoch >= alvoHojeEpoch) return false;
+
+  return true;
+}
+
+// Avalia se a água evaporou além do limite tolerável e precisa repor até o nível cheio
+inline bool precisaReposicaoNivel(
+    uint16_t distAqMm,
+    uint16_t aqDistMaxMm,
+    uint16_t toleranciaQuedaMm,
+    uint16_t distResMm,
+    uint16_t resDistMinMm) {
+  if (distAqMm == 0 || distAqMm >= 2000) return false;
+  if (distResMm == 0 || distResMm >= resDistMinMm) return false; // Reservatório vazio ou inválido
+
+  uint16_t limiteDisparoMm = aqDistMaxMm + toleranciaQuedaMm;
+  return distAqMm >= limiteDisparoMm;
+}
+
 } // namespace AquarioLogic

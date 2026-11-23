@@ -12,11 +12,13 @@ private:
   uint32_t tempoInicioEtapa;
   uint32_t ultimoCheckMinuto;
   bool tpaManualEmAndamento = false;
+  bool reposicaoNivelEmAndamento = false;
   SystemConfig &config;
   SensorModel &sensores;
 
   void finalizarCicloTPA(uint32_t tempoEnche, uint16_t nivelEncheMm, const char* motivoEnche);
   void atualizarLedsReservatorio();
+  void iniciarEnchimentoComEstabilizacao(bool modoReposicao);
 
 public:
   TPAController(SystemConfig &cfg, SensorModel &sens);
@@ -24,6 +26,7 @@ public:
   void update();
   void dispararTPA();
   void dispararTPAManual();
+  void dispararReposicaoNivel();
   void abortar();
   void interromperManualmente();
 
@@ -32,7 +35,7 @@ public:
 
   void ligarBombaDrenagemManual();
   void desligarBombaDrenagemManual();
-  void ligarBombaEnchimentoManual();
+  bool ligarBombaEnchimentoManual(String &motivoBloqueio);
   void desligarBombaEnchimentoManual();
 
   void recalcularProximaTPAAposCiclo();

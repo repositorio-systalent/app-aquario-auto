@@ -155,6 +155,58 @@ void test_tpa_agendamento_1x_e_2x_dia() {
   TEST_ASSERT_EQUAL_UINT32(baseDia + (9 * 3600) + 86400UL, prox5);
 }
 
+void test_nivel_trava_seguranca_bomba_manual() {
+  // Aquário cheio = 140 mm. 1 cm (10 mm) acima do cheio = 130 mm ou menor.
+  // Nível normal (145 mm) ou cheio exato (140 mm) -> permitido
+  TEST_ASSERT_FALSE(bloquearEnchimentoPorNivelAlto(145, 140, 10));
+  TEST_ASSERT_FALSE(bloquearEnchimentoPorNivelAlto(140, 140, 10));
+  TEST_ASSERT_FALSE(bloquearEnchimentoPorNivelAlto(131, 140, 10));
+
+  // Exatamente 1 cm acima (130 mm) ou mais alto (120 mm) -> BLOQUEIA
+  TEST_ASSERT_TRUE(bloquearEnchimentoPorNivelAlto(130, 140, 10));
+  TEST_ASSERT_TRUE(bloquearEnchimentoPorNivelAlto(120, 140, 10));
+
+  // Falha de sensor I2C (0 ou 8191 mm) -> BLOQUEIA por segurança
+  TEST_ASSERT_TRUE(bloquearEnchimentoPorNivelAlto(0, 140, 10));
+  TEST_ASSERT_TRUE(bloquearEnchimentoPorNivelAlto(8191, 140, 10));
+}
+
+void test_nivel_horario_validacao_diaria() {
+  uint32_t baseDia = 1000000UL;
+  uint32_t epoch14h59 = baseDia + (14 * 3600) + (59 * 60);
+  uint32_t epoch15h00 = baseDia + (15 * 3600);
+  uint32_t epoch15h10 = baseDia + (15 * 3600) + (10 * 60);
+
+  // Antes das 15:00 -> não valida
+  TEST_ASSERT_FALSE(deveValidarNivelNoHorario(true, false, epoch14h59, 14, 59, 15, 0, 0));
+
+  // Às 15:00 sem ter validado hoje -> DISPARA validação
+  TEST_ASSERT_TRUE(deveValidarNivelNoHorario(true, false, epoch15h00, 15, 0, 15, 0, 0));
+
+  // Às 15:10 já tendo validado às 15:00 -> NÃO repete no mesmo dia
+  TEST_ASSERT_FALSE(deveValidarNivelNoHorario(true, false, epoch15h10, 15, 10, 15, 0, epoch15h00));
+
+  // Se houver TPA em andamento às 15:00 -> aguarda terminar
+  TEST_ASSERT_FALSE(deveValidarNivelNoHorario(true, true, epoch15h00, 15, 0, 15, 0, 0));
+
+  // Controle desativado -> não valida
+  TEST_ASSERT_FALSE(deveValidarNivelNoHorario(false, false, epoch15h00, 15, 0, 15, 0, 0));
+}
+
+void test_nivel_disparo_reposicao_evaporacao() {
+  // Cheio = 140 mm, tolerância queda = 10 mm -> dispara a partir de 150 mm
+  // Evaporação pequena (145 mm < 150 mm) -> não liga bomba
+  TEST_ASSERT_FALSE(precisaReposicaoNivel(145, 140, 10, 300, 680));
+
+  // Atingiu ou passou o limite tolerável (150 mm / 155 mm) -> DISPARA reposição
+  TEST_ASSERT_TRUE(precisaReposicaoNivel(150, 140, 10, 300, 680));
+  TEST_ASSERT_TRUE(precisaReposicaoNivel(155, 140, 10, 300, 680));
+
+  // Reservatório vazio (680 mm) ou leitura inválida -> bloqueia reposição
+  TEST_ASSERT_FALSE(precisaReposicaoNivel(155, 140, 10, 680, 680));
+  TEST_ASSERT_FALSE(precisaReposicaoNivel(8191, 140, 10, 300, 680));
+}
+
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   // Sensores
@@ -170,5 +222,9 @@ int main(int argc, char **argv) {
   RUN_TEST(test_tpa_etapa_enchimento);
   RUN_TEST(test_tpa_estabilizacao_e_pulso_complementar);
   RUN_TEST(test_tpa_agendamento_1x_e_2x_dia);
+  //Segurança da hidraulica
+  RUN_TEST(test_nivel_trava_seguranca_bomba_manual);
+  RUN_TEST(test_nivel_horario_validacao_diaria);
+  RUN_TEST(test_nivel_disparo_reposicao_evaporacao);
   return UNITY_END();
 }

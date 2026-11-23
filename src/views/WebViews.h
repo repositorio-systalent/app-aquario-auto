@@ -5,6 +5,7 @@
 #include "models/SensorModel.h"
 #include "controllers/TPAController.h"
 #include "controllers/TempController.h"
+#include "logic/AquarioLogic.h"
 
 class WebViews {
 public:
@@ -30,6 +31,9 @@ public:
     doc["boot_counter"] = config.boot_counter;
     doc["tpa_em_andamento"] = tpa.isEmAndamento();
     doc["tpa_estado"] = tpa.getNomeEstado();
+    doc["enchimento_bloqueado"] = AquarioLogic::bloquearEnchimentoPorNivelAlto(
+      sensores.getDistanciaAquario(), config.aq_dist_max_mm, MARGEM_SEGURANCA_TRANSBORDO_MM
+    );
 
     String jsonResponse;
     serializeJson(doc, jsonResponse);
@@ -37,7 +41,7 @@ public:
   }
 
   static String renderConfigJson(const SystemConfig &config) {
-    StaticJsonDocument<1024> doc;
+    StaticJsonDocument<1280> doc;
     doc["tpa_periodicidade"] = config.tpa_periodicidade;
     doc["tpa_hora1"] = config.tpa_hora1;
     doc["tpa_hora2"] = config.tpa_hora2;
@@ -58,6 +62,9 @@ public:
     doc["temp_max_liga"] = config.temp_max_liga;
     doc["temp_max_desliga"] = config.temp_max_desliga;
     doc["wifi_ssid"] = config.wifi_ssid;
+    doc["nivel_auto_ativo"] = config.nivel_auto_ativo;
+    doc["nivel_hora_validacao"] = config.nivel_hora_validacao;
+    doc["nivel_min_toleravel_mm"] = config.nivel_min_toleravel_mm;
 
     String jsonResponse;
     serializeJson(doc, jsonResponse);

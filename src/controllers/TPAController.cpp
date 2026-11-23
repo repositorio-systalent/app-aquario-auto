@@ -63,6 +63,14 @@ void TPAController::atualizarLedsReservatorio() {
   }
 }
 
+void TPAController::iniciarEnchimentoComEstabilizacao(bool modoReposicao) {
+  reposicaoNivelEmAndamento = modoReposicao;
+  tempoTotalEnchimento = 0;
+  tempoInicioEtapa = millis();
+  estado = ENCHENDO;
+  digitalWrite(PIN_RELE_ENCHIMENTO, LOW);
+}
+
 void TPAController::dispararTPA() {
   uint16_t distRes = sensores.getDistanciaReservatorio();
   if (!AquarioLogic::podeIniciarTPA(estado != IDLE, distRes, config.res_dist_min_mm)) {
@@ -75,22 +83,79 @@ void TPAController::dispararTPA() {
   }
 
   logPrintln("[TPA] Iniciando drenagem do aquario...");
-  tempoTotalEnchimento = 0; // Zera acumulador de tempo para o novo ciclo
+  reposicaoNivelEmAndamento = false;
+  tempoTotalEnchimento = 0;
   tempoInicioEtapa = millis();
   estado = DRENANDO;
   digitalWrite(PIN_RELE_DRENAGEM, LOW);
 }
 
+void TPAController::dispararReposicaoNivel() {
+  uint16_t distAq = sensores.getDistanciaAquario();
+  uint16_t distRes = sensores.getDistanciaReservatorio();
+
+  if (!AquarioLogic::podeIniciarTPA(estado != IDLE, distRes, config.res_dist_min_mm)) {
+    if (estado == IDLE) {
+      logPrintln("[NIVEL-BLOQUEIO] Reservatorio vazio! Reposicao de nivel cancelada.");
+      StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Reposicao de nivel abortada: Reservatorio vazio");
+    }
+    return;
+  }
+
+  if (!AquarioLogic::precisaReposicaoNivel(
+        distAq, config.aq_dist_max_mm, config.nivel_min_toleravel_mm,
+        distRes, config.res_dist_min_mm)) {
+    logPrintf("[NIVEL] Nivel OK (%u mm <= alvo %u + tol %u mm). Reposicao desnecessaria.\n",
+              distAq, config.aq_dist_max_mm, config.nivel_min_toleravel_mm);
+    return;
+  }
+
+  logPrintf("[NIVEL] Nivel baixo detectado (%u mm). Iniciando reposicao ate %u mm com estabilizacao...\n",
+            distAq, config.aq_dist_max_mm);
+  iniciarEnchimentoComEstabilizacao(true);
+}
+
 void TPAController::abortar() {
   digitalWrite(PIN_RELE_DRENAGEM, HIGH);
   digitalWrite(PIN_RELE_ENCHIMENTO, HIGH);
+  reposicaoNivelEmAndamento = false;
+  tpaManualEmAndamento = false;
   estado = IDLE;
 }
 
-void TPAController::ligarBombaDrenagemManual() { digitalWrite(PIN_RELE_DRENAGEM, LOW); }
-void TPAController::desligarBombaDrenagemManual() { digitalWrite(PIN_RELE_DRENAGEM, HIGH); }
-void TPAController::ligarBombaEnchimentoManual() { digitalWrite(PIN_RELE_ENCHIMENTO, LOW); }
-void TPAController::desligarBombaEnchimentoManual() { digitalWrite(PIN_RELE_ENCHIMENTO, HIGH); }
+void TPAController::ligarBombaDrenagemManual() {
+  digitalWrite(PIN_RELE_DRENAGEM, LOW);
+}
+
+void TPAController::desligarBombaDrenagemManual() {
+  digitalWrite(PIN_RELE_DRENAGEM, HIGH);
+}
+
+bool TPAController::ligarBombaEnchimentoManual(String &motivoBloqueio) {
+  if (estado != IDLE) {
+    motivoBloqueio = "Existe uma operacao automatica em andamento (" + getNomeEstado() + ").";
+    return false;
+  }
+
+  uint16_t distAq = sensores.getDistanciaAquario();
+  if (AquarioLogic::bloquearEnchimentoPorNivelAlto(distAq, config.aq_dist_max_mm, MARGEM_SEGURANCA_TRANSBORDO_MM)) {
+    char msg[160];
+    snprintf(msg, sizeof(msg),
+             "ALERTA DE SEGURANCA: Nao e seguro ligar a bomba de enchimento! Nivel atual (%u mm) esta 1 cm ou mais acima do maximo toleravel (%u mm).",
+             distAq, config.aq_dist_max_mm);
+    motivoBloqueio = String(msg);
+    logPrintln("[BOMBA-BLOQUEIO] " + motivoBloqueio);
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), msg);
+    return false;
+  }
+
+  digitalWrite(PIN_RELE_ENCHIMENTO, LOW);
+  return true;
+}
+
+void TPAController::desligarBombaEnchimentoManual() {
+  digitalWrite(PIN_RELE_ENCHIMENTO, HIGH);
+}
 
 uint32_t TPAController::calcularProximaTPAConfiguracao(const char* hora1Str, const char* hora2Str, int periodicidade, SensorModel &sens) {
   RtcDateTime agora = sens.getDateTimeAtual();
@@ -116,6 +181,15 @@ void TPAController::recalcularProximaTPAAposCiclo() {
 }
 
 void TPAController::finalizarCicloTPA(uint32_t tempoEnche, uint16_t nivelEncheMm, const char* motivoEnche) {
+  // Se foi reposição de evaporação, registra conclusão sem alterar o agendamento nem o histórico de TPA
+  if (reposicaoNivelEmAndamento) {
+    reposicaoNivelEmAndamento = false;
+    logPrintf("[NIVEL] Reposicao de nivel concluida (%lu s totais) -> Nivel final: %u mm (%s)\n",
+              tempoEnche, nivelEncheMm, motivoEnche);
+    estado = IDLE;
+    return;
+  }
+
   config.vol_ultima_tpa = 1.0;
 
   StorageModel::logTPA(
@@ -129,7 +203,6 @@ void TPAController::finalizarCicloTPA(uint32_t tempoEnche, uint16_t nivelEncheMm
   );
 
   if (tpaManualEmAndamento) {
-    // Registra a hora real da execução manual e mantém a próxima TPA intacta
     config.ultima_tpa_epoch = sensores.getEpochAtual();
     tpaManualEmAndamento = false;
     StorageModel::saveConfig(config);
@@ -145,19 +218,36 @@ void TPAController::finalizarCicloTPA(uint32_t tempoEnche, uint16_t nivelEncheMm
 void TPAController::update() {
   atualizarLedsReservatorio();
 
-  if (estado == IDLE && (millis() - ultimoCheckMinuto >= 15000 || ultimoCheckMinuto == 0)) {
-    ultimoCheckMinuto = millis();
+  uint32_t agoraLoopMs = millis();
+  if (estado == IDLE && ((uint32_t)(agoraLoopMs - ultimoCheckMinuto) >= 15000UL || ultimoCheckMinuto == 0)) {
+    ultimoCheckMinuto = agoraLoopMs;
     uint32_t agoraEpoch = sensores.getEpochAtual();
+
+    // Prioridade 1: Agendamento de TPA completa
     if (config.proxima_tpa_epoch > 0 && agoraEpoch >= config.proxima_tpa_epoch) {
       logPrintln("[TPA] Horario alcancado pelo RTC.");
       dispararTPA();
     }
+    // Prioridade 2: Validação diária de nível por evaporação (somente se nenhuma TPA iniciou)
+    else if (estado == IDLE) {
+      RtcDateTime agoraDt = sensores.getDateTimeAtual();
+      int hNiv = 15, mNiv = 0;
+      sscanf(config.nivel_hora_validacao, "%d:%d", &hNiv, &mNiv);
+
+      if (AquarioLogic::deveValidarNivelNoHorario(
+            config.nivel_auto_ativo, false, agoraEpoch,
+            agoraDt.Hour(), agoraDt.Minute(), hNiv, mNiv,
+            config.ultima_validacao_nivel_epoch)) {
+        config.ultima_validacao_nivel_epoch = agoraEpoch;
+        StorageModel::saveConfig(config);
+        dispararReposicaoNivel();
+      }
+    }
   }
 
-  // Etapa 1: Drenagem
+  // Etapa 1: Drenagem (exclusiva da TPA)
   if (estado == DRENANDO) {
-    uint32_t agoraMs = millis();
-    uint32_t segDecorridos = (agoraMs >= tempoInicioEtapa) ? ((agoraMs - tempoInicioEtapa) / 1000) : 0;
+    uint32_t segDecorridos = (uint32_t)(millis() - tempoInicioEtapa) / 1000UL;
     uint16_t distAq = sensores.getDistanciaAquario();
 
     AquarioLogic::MotivoFimEtapaTPA resDreno = AquarioLogic::avaliarEtapaDrenagem(
@@ -177,22 +267,18 @@ void TPAController::update() {
       estado = PAUSA_POS_DRENO;
     }
   }
-  // Etapa 1.5: Pausa configurável após drenagem (não-bloqueante)
+  // Etapa 1.5: Pausa configurável após drenagem
   else if (estado == PAUSA_POS_DRENO) {
-    uint32_t agoraMs = millis();
-    uint32_t segPausa = (agoraMs >= tempoInicioEtapa) ? ((agoraMs - tempoInicioEtapa) / 1000) : 0;
+    uint32_t segPausa = (uint32_t)(millis() - tempoInicioEtapa) / 1000UL;
 
     if (segPausa >= config.tempo_pausa_pos_dreno_seg) {
       logPrintln("[TPA] Pausa concluida. Iniciando reposicao de agua...");
-      tempoInicioEtapa = millis();
-      estado = ENCHENDO;
-      digitalWrite(PIN_RELE_ENCHIMENTO, LOW);
+      iniciarEnchimentoComEstabilizacao(false);
     }
   }
-  // Etapa 2: Enchimento
+  // Etapa 2: Enchimento (compartilhado entre TPA e Reposição de Nível)
   else if (estado == ENCHENDO) {
-    uint32_t agoraMs = millis();
-    uint32_t segDecorridos = (agoraMs >= tempoInicioEtapa) ? ((agoraMs - tempoInicioEtapa) / 1000) : 0;
+    uint32_t segDecorridos = (uint32_t)(millis() - tempoInicioEtapa) / 1000UL;
     uint16_t distAq = sensores.getDistanciaAquario();
     uint16_t distRes = sensores.getDistanciaReservatorio();
 
@@ -205,36 +291,38 @@ void TPAController::update() {
       digitalWrite(PIN_RELE_ENCHIMENTO, HIGH);
       tempoTotalEnchimento += segDecorridos;
 
+      const char* prefixo = reposicaoNivelEmAndamento ? "[NIVEL]" : "[TPA]";
+
       if (resEnche == AquarioLogic::TPA_FIM_NIVEL_ATINGIDO) {
-        logPrintf("[TPA] Nivel alvo atingido (%u mm). Estabilizando por %u s...\n",
-                  distAq, config.tempo_estabilizacao_seg);
+        logPrintf("%s Nivel alvo atingido (%u mm). Estabilizando por %u s...\n",
+                  prefixo, distAq, config.tempo_estabilizacao_seg);
         tempoInicioEtapa = millis();
         estado = ESTABILIZANDO;
       } else {
         const char* motivo = (resEnche == AquarioLogic::TPA_FIM_RESERVATORIO_VAZIO) ? "RESERVATORIO_VAZIO" : "TIMEOUT_SEGURANCA";
-        logPrintf("[TPA] Enchimento finalizado por %s (%lu s totais) - Nivel: %u mm\n",
-                  motivo, tempoTotalEnchimento, distAq);
+        logPrintf("%s Enchimento finalizado por %s (%lu s totais) - Nivel: %u mm\n",
+                  prefixo, motivo, tempoTotalEnchimento, distAq);
         finalizarCicloTPA(tempoTotalEnchimento, distAq, motivo);
       }
     }
   }
-  // Etapa 3: Estabilização configurável pós-enchimento
+  // Etapa 3: Estabilização pós-enchimento com compensação de vasos comunicantes
   else if (estado == ESTABILIZANDO) {
-    uint32_t agoraMs = millis();
-    uint32_t segEstab = (agoraMs >= tempoInicioEtapa) ? ((agoraMs - tempoInicioEtapa) / 1000) : 0;
+    uint32_t segEstab = (uint32_t)(millis() - tempoInicioEtapa) / 1000UL;
 
     if (segEstab >= config.tempo_estabilizacao_seg) {
       uint16_t distAqEstabilizada = sensores.getDistanciaAquario();
+      const char* prefixo = reposicaoNivelEmAndamento ? "[NIVEL]" : "[TPA]";
 
       if (AquarioLogic::precisaPulsoComplementarTPA(distAqEstabilizada, config.aq_dist_max_mm, config.tolerancia_estabilizacao_mm)) {
-        logPrintf("[TPA] Nivel estabilizou em %u mm (alvo %u + tol %u mm). Acionando pulso complementar...\n",
-                  distAqEstabilizada, config.aq_dist_max_mm, config.tolerancia_estabilizacao_mm);
+        logPrintf("%s Nivel estabilizou em %u mm (alvo %u + tol %u mm). Acionando pulso complementar...\n",
+                  prefixo, distAqEstabilizada, config.aq_dist_max_mm, config.tolerancia_estabilizacao_mm);
         tempoInicioEtapa = millis();
         estado = ENCHENDO;
         digitalWrite(PIN_RELE_ENCHIMENTO, LOW);
       } else {
-        logPrintf("[TPA] Enchimento concluido e estabilizado em %u mm (%lu s totais)\n",
-                  distAqEstabilizada, tempoTotalEnchimento);
+        logPrintf("%s Enchimento concluido e estabilizado em %u mm (%lu s totais)\n",
+                  prefixo, distAqEstabilizada, tempoTotalEnchimento);
         finalizarCicloTPA(tempoTotalEnchimento, distAqEstabilizada, "NIVEL_MAXIMO_ESTABILIZADO");
       }
     }
@@ -245,13 +333,20 @@ void TPAController::interromperManualmente() {
   if (estado == IDLE) return;
 
   String etapaAnterior = getNomeEstado();
+  bool eraReposicao = reposicaoNivelEmAndamento;
+
   digitalWrite(PIN_RELE_DRENAGEM, HIGH);
   digitalWrite(PIN_RELE_ENCHIMENTO, HIGH);
+  reposicaoNivelEmAndamento = false;
   estado = IDLE;
 
-  String msg = "TPA interrompida manualmente durante a etapa: " + etapaAnterior;
+  String msg = String(eraReposicao ? "Reposicao de nivel" : "TPA") + " interrompida manualmente durante a etapa: " + etapaAnterior;
   logPrintln("[TPA-ABORT] " + msg);
   StorageModel::logError(sensores.getDataHoraAtual().c_str(), msg.c_str());
+
+  if (eraReposicao) {
+    return;
+  }
 
   if (tpaManualEmAndamento) {
     tpaManualEmAndamento = false;
@@ -261,6 +356,14 @@ void TPAController::interromperManualmente() {
 }
 
 String TPAController::getNomeEstado() const {
+  if (reposicaoNivelEmAndamento) {
+    switch (estado) {
+      case ENCHENDO: return "REPONDO NÍVEL";
+      case ESTABILIZANDO: return "ESTABILIZANDO NÍVEL";
+      default: return "OCIOSO";
+    }
+  }
+
   switch (estado) {
     case DRENANDO: return "DRENANDO";
     case PAUSA_POS_DRENO: return "AGUARDANDO SIFÃO";
@@ -278,10 +381,11 @@ void TPAController::dispararTPAManual() {
       logPrintln("[TPA-BLOQUEIO] Reservatorio vazio! TPA manual abortada por seguranca.");
       StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA manual abortada: Reservatorio vazio");
     }
-    return; // Não recalcula o agendamento futuro
+    return;
   }
 
   logPrintln("[TPA] Iniciando TPA MANUAL a pedido do usuario...");
+  reposicaoNivelEmAndamento = false;
   tpaManualEmAndamento = true;
   tempoTotalEnchimento = 0;
   tempoInicioEtapa = millis();

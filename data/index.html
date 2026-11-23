@@ -184,6 +184,35 @@
         </div>
       </section>
 
+      <!-- BOX 3: AJUSTES DO NÍVEL DA ÁGUA (REPOSIÇÃO POR EVAPORAÇÃO) -->
+      <section class="config-box">
+        <div class="box-header" style="background: linear-gradient(135deg, #0096c7, #48cae4);">
+          <h2>📏 Ajustes do Nível da Água</h2>
+          <span class="badge-box">Reposição Automática</span>
+        </div>
+
+        <div class="box-body">
+          <div class="info-box">
+            <p>📡 <strong>Nível Atual Aquário:</strong> <strong id="live_dist_aq_nivel">--</strong> mm (Cheio: <span id="ref_aq_max_nivel">--</span> mm)</p>
+          </div>
+
+          <label style="display:flex; align-items:center; gap:8px; margin-bottom:14px; cursor:pointer;">
+            <input type="checkbox" id="cfg_nivel_ativo" style="width:18px; height:18px;">
+            <strong>Ativar Reposição Automática de Nível</strong>
+          </label>
+
+          <label>Horário Diário da Validação:</label>
+          <input type="time" id="cfg_nivel_hora">
+
+          <label>Queda Máxima Tolerável abaixo do Nível Cheio (mm):</label>
+          <input type="number" id="cfg_nivel_tol_mm" min="2" max="100">
+
+          <button class="btn btn-primary btn-save-box" onclick="salvarConfigNivel()">
+            💾 Salvar Ajustes do Nível da Água
+          </button>
+        </div>
+      </section>
+
     </div>
 
     <!-- TELA 3: LOGS E ERROS -->

@@ -46,6 +46,7 @@ void WebController::init() {
 
   server.on("/api/config_tpa", HTTP_POST, [this]() { handleSaveConfigTPA(); });
   server.on("/api/config_temp", HTTP_POST, [this]() { handleSaveConfigTemp(); });
+  server.on("/api/config_nivel", HTTP_POST, [this]() { handleSaveConfigNivel(); });
   server.on("/api/config_wifi", HTTP_POST, [this]() { handleSaveConfigWiFi(); });
   server.on("/api/wifi_scan", HTTP_GET, [this]() { handleWifiScan(); });
 
@@ -76,12 +77,12 @@ void WebController::init() {
 
   server.on("/api/tpa/abort", HTTP_POST, [this]() {
     tpa.interromperManualmente();
-    server.send(200, "application/json", WebViews::renderSuccessJson("TPA interrompida com seguranca"));
+    server.send(200, "application/json", WebViews::renderSuccessJson("Operacao interrompida com seguranca"));
   });
 
   server.on("/api/tpa/start", HTTP_POST, [this]() {
     if (tpa.isEmAndamento()) {
-      server.send(400, "application/json", WebViews::renderErrorJson("Ja existe uma TPA em andamento"));
+      server.send(400, "application/json", WebViews::renderErrorJson("Ja existe uma operacao em andamento"));
       return;
     }
     tpa.dispararTPAManual();
@@ -97,7 +98,7 @@ void WebController::init() {
 void WebController::handleClient() {
   server.handleClient();
 
-  if (deveReiniciar && (millis() - tempoPedidoRestart >= 1500)) {
+  if (deveReiniciar && ((uint32_t)(millis() - tempoPedidoRestart) >= 1500UL)) {
     ESP.restart();
   }
 }
@@ -183,6 +184,37 @@ void WebController::handleSaveConfigTemp() {
   }
 }
 
+void WebController::handleSaveConfigNivel() {
+  logPrintln("[WEB] Recebido POST /api/config_nivel");
+
+  if (!server.hasArg("plain")) {
+    server.send(400, "application/json", WebViews::renderErrorJson("Payload vazio"));
+    return;
+  }
+
+  StaticJsonDocument<512> doc;
+  if (deserializeJson(doc, server.arg("plain"))) {
+    server.send(400, "application/json", WebViews::renderErrorJson("JSON invalido"));
+    return;
+  }
+
+  if (doc.containsKey("nivel_auto_ativo")) {
+    config.nivel_auto_ativo = doc["nivel_auto_ativo"];
+  }
+  strlcpy(config.nivel_hora_validacao, doc["nivel_hora_validacao"] | config.nivel_hora_validacao, sizeof(config.nivel_hora_validacao));
+  config.nivel_min_toleravel_mm = doc["nivel_min_toleravel_mm"] | config.nivel_min_toleravel_mm;
+  config.ultima_validacao_nivel_epoch = 0; // Libera validação no novo horário configurado
+
+  bool ok = StorageModel::saveConfig(config);
+  if (ok) {
+    logPrintf("[NIVEL-CFG] Salvo: Ativo=%d | Hora=%s | Tolerancia=%u mm\n",
+              config.nivel_auto_ativo, config.nivel_hora_validacao, config.nivel_min_toleravel_mm);
+    server.send(200, "application/json", WebViews::renderSuccessJson("Ajustes do nivel da agua salvos com sucesso!"));
+  } else {
+    server.send(500, "application/json", WebViews::renderErrorJson("Falha ao gravar ajustes de nivel"));
+  }
+}
+
 void WebController::handleSaveConfigWiFi() {
   logPrintln("[WEB] Recebido POST /api/config_wifi");
 
@@ -232,19 +264,30 @@ void WebController::handleWifiScan() {
 }
 
 void WebController::handleBomba() {
-  if (server.hasArg("tipo") && server.hasArg("acao")) {
-    String tipo = server.arg("tipo");
-    String acao = server.arg("acao");
-
-    if (tipo == "dreno") {
-      if (acao == "liga") tpa.ligarBombaDrenagemManual();
-      else tpa.desligarBombaDrenagemManual();
-    } else if (tipo == "enche") {
-      if (acao == "liga") tpa.ligarBombaEnchimentoManual();
-      else tpa.desligarBombaEnchimentoManual();
-    }
-    server.send(200, "text/plain", "OK");
+  if (!server.hasArg("tipo") || !server.hasArg("acao")) {
+    server.send(400, "application/json", WebViews::renderErrorJson("Parametros tipo/acao ausentes"));
+    return;
   }
+
+  String tipo = server.arg("tipo");
+  String acao = server.arg("acao");
+
+  if (tipo == "dreno") {
+    if (acao == "liga") tpa.ligarBombaDrenagemManual();
+    else tpa.desligarBombaDrenagemManual();
+  } else if (tipo == "enche") {
+    if (acao == "liga") {
+      String motivoBloqueio;
+      if (!tpa.ligarBombaEnchimentoManual(motivoBloqueio)) {
+        server.send(400, "application/json", WebViews::renderErrorJson(motivoBloqueio.c_str()));
+        return;
+      }
+    } else {
+      tpa.desligarBombaEnchimentoManual();
+    }
+  }
+
+  server.send(200, "application/json", WebViews::renderSuccessJson("OK"));
 }
 
 void WebController::handleResetBoot() {

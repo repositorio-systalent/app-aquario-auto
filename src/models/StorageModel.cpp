@@ -52,6 +52,11 @@ bool StorageModel::loadConfig(SystemConfig &config) {
     config.temp_max_liga = 26.8f;
     config.temp_max_desliga = 26.2f;
 
+    config.nivel_auto_ativo = true;
+    strlcpy(config.nivel_hora_validacao, "15:00", sizeof(config.nivel_hora_validacao));
+    config.nivel_min_toleravel_mm = 10;
+    config.ultima_validacao_nivel_epoch = 0;
+
     config.boot_counter = 0;
     saveConfig(config);
     return true;
@@ -89,6 +94,11 @@ bool StorageModel::loadConfig(SystemConfig &config) {
   config.temp_max_liga = doc["temp_max_liga"] | 26.8f;
   config.temp_max_desliga = doc["temp_max_desliga"] | 26.2f;
 
+  config.nivel_auto_ativo = doc["nivel_auto_ativo"] | true;
+  strlcpy(config.nivel_hora_validacao, doc["nivel_hora_validacao"] | "15:00", sizeof(config.nivel_hora_validacao));
+  config.nivel_min_toleravel_mm = doc["nivel_min_toleravel_mm"] | 10;
+  config.ultima_validacao_nivel_epoch = doc["ultima_validacao_nivel_epoch"] | 0;
+
   config.boot_counter = doc["boot_counter"] | 0;
 
   return true;
@@ -121,6 +131,11 @@ bool StorageModel::saveConfig(const SystemConfig &config) {
   doc["temp_min_desliga"] = config.temp_min_desliga;
   doc["temp_max_liga"] = config.temp_max_liga;
   doc["temp_max_desliga"] = config.temp_max_desliga;
+
+  doc["nivel_auto_ativo"] = config.nivel_auto_ativo;
+  doc["nivel_hora_validacao"] = config.nivel_hora_validacao;
+  doc["nivel_min_toleravel_mm"] = config.nivel_min_toleravel_mm;
+  doc["ultima_validacao_nivel_epoch"] = config.ultima_validacao_nivel_epoch;
 
   doc["boot_counter"] = config.boot_counter;
 
