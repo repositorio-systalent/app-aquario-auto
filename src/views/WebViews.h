@@ -11,15 +11,27 @@ class WebViews {
 public:
   static String renderStatusJson(SensorModel &sensores, const SystemConfig &config, TPAController &tpa, TempController &tempCtrl) {
     StaticJsonDocument<768> doc;
+
+    // Leitura única de cada sensor por ciclo HTTP para evitar contenção no barramento I2C
+    uint16_t distAq = sensores.getDistanciaAquario();
     uint16_t distRes = sensores.getDistanciaReservatorio();
-    float percRes = sensores.getPercentualReservatorio(config);
+    float percRes = AquarioLogic::calcularPercentualReservatorio(distRes, config.res_dist_max_mm, config.res_dist_min_mm);
+
+    float volAq = 0.0f;
+    if (distAq <= config.aq_dist_max_mm) {
+      volAq = 12.0f;
+    } else if (distAq < config.aq_dist_min_mm && config.aq_dist_min_mm > config.aq_dist_max_mm) {
+      volAq = ((float)(config.aq_dist_min_mm - distAq) / (float)(config.aq_dist_min_mm - config.aq_dist_max_mm)) * 12.0f;
+    }
+
+    float volRes = (percRes / 100.0f) * config.res_volume_total_l;
 
     doc["temperatura"] = sensores.getTemperatura();
     doc["aquecedor_ligado"] = tempCtrl.isAquecedorLigado();
     doc["cooler_ligado"] = tempCtrl.isCoolerLigado();
-    doc["volume_aquario"] = sensores.getVolumeAquario(config);
-    doc["dist_aquario"] = sensores.getDistanciaAquario();
-    doc["volume_reservatorio"] = sensores.getVolumeReservatorio(config);
+    doc["volume_aquario"] = volAq;
+    doc["dist_aquario"] = distAq;
+    doc["volume_reservatorio"] = volRes;
     doc["dist_reservatorio"] = distRes;
     doc["percent_reservatorio"] = percRes;
     doc["reservatorio_vazio"] = (distRes >= config.res_dist_min_mm);
@@ -32,7 +44,7 @@ public:
     doc["tpa_em_andamento"] = tpa.isEmAndamento();
     doc["tpa_estado"] = tpa.getNomeEstado();
     doc["enchimento_bloqueado"] = AquarioLogic::bloquearEnchimentoPorNivelAlto(
-      sensores.getDistanciaAquario(), config.aq_dist_max_mm, MARGEM_SEGURANCA_TRANSBORDO_MM
+      distAq, config.aq_dist_max_mm, MARGEM_SEGURANCA_TRANSBORDO_MM
     );
 
     String jsonResponse;

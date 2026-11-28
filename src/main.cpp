@@ -1,4 +1,3 @@
-
 #include <Arduino.h>
 #include <WiFi.h>
 #include <ArduinoOTA.h>
@@ -12,7 +11,7 @@
 #include "controllers/TempController.h"
 #include "controllers/WebController.h"
 
-#define WDT_TIMEOUT_SEG 10
+#define WDT_TIMEOUT_SEG 20
 
 SystemConfig sysConfig;
 SensorModel sensores;
@@ -52,7 +51,6 @@ void logPrintf(const char *format, ...) {
 
 void setupOTA() {
   ArduinoOTA.setHostname("aquario-esp32");
-   // Opcional: descomente para exigir senha no upload Wi-Fi
   ArduinoOTA.setPassword("admin123");
 
   ArduinoOTA.onStart([]() {
@@ -80,17 +78,17 @@ void setupOTA() {
 
 const char* obterMotivoReset(esp_reset_reason_t reason) {
   switch (reason) {
-    case ESP_RST_POWERON:   return "POWERON (Energia ligada/religada)";
-    case ESP_RST_EXT:       return "EXT (Pino EN/Reset externo)";
-    case ESP_RST_SW:        return "SW (Reinicio via software / ESP.restart)";
-    case ESP_RST_PANIC:     return "PANIC (Crash/Excecao no firmware)";
-    case ESP_RST_INT_WDT:   return "INT_WDT (Watchdog de interrupcao)";
-    case ESP_RST_TASK_WDT:  return "TASK_WDT (Travamento do loop > 10s)";
-    case ESP_RST_WDT:       return "WDT (Outro Watchdog de hardware)";
+    case ESP_RST_POWERON: return "POWERON (Energia ligada/religada)";
+    case ESP_RST_EXT: return "EXT (Pino EN/Reset externo)";
+    case ESP_RST_SW: return "SW (Reinicio via software / ESP.restart)";
+    case ESP_RST_PANIC: return "PANIC (Crash/Excecao no firmware)";
+    case ESP_RST_INT_WDT: return "INT_WDT (Watchdog de interrupcao)";
+    case ESP_RST_TASK_WDT: return "TASK_WDT (Travamento do loop > 20s)";
+    case ESP_RST_WDT: return "WDT (Outro Watchdog de hardware)";
     case ESP_RST_DEEPSLEEP: return "DEEPSLEEP (Saida de sono profundo)";
-    case ESP_RST_BROWNOUT:  return "BROWNOUT (Queda de tensao na alimentacao!)";
-    case ESP_RST_SDIO:      return "SDIO (Reset via SDIO)";
-    default:                return "DESCONHECIDO";
+    case ESP_RST_BROWNOUT: return "BROWNOUT (Queda de tensao na alimentacao!)";
+    case ESP_RST_SDIO: return "SDIO (Reset via SDIO)";
+    default: return "DESCONHECIDO";
   }
 }
 
@@ -114,12 +112,13 @@ void setup() {
   StorageModel::incrementBootCounter(sysConfig);
 
   sensores.initSensors();
+
   // Registra o motivo exato do último boot no log de erros (ignora reinício intencional via software)
   esp_reset_reason_t motivo = esp_reset_reason();
   if (motivo != ESP_RST_SW) {
     char msgBoot[160];
     snprintf(msgBoot, sizeof(msgBoot), "Boot #%lu | Motivo: %s | Heap livre: %lu bytes",
-             sysConfig.boot_counter, obterMotivoReset(motivo), ESP.getFreeHeap());
+             sysConfig.boot_counter, obterMotivoReset(motivo), (unsigned long)ESP.getFreeHeap());
     logPrintln(String("[BOOT-DIAG] ") + msgBoot);
     StorageModel::logError(sensores.getDataHoraAtual().c_str(), msgBoot);
   }
@@ -156,19 +155,21 @@ void loop() {
   esp_task_wdt_reset();
   ArduinoOTA.handle();
 
-  // Gerencia conexões Telnet
+  // Gerencia conexões Telnet sem bloquear o loop
   if (telnetServer.hasClient()) {
     if (!telnetClient || !telnetClient.connected()) {
       if (telnetClient) telnetClient.stop();
-      telnetClient = telnetServer.available();
-      telnetClient.println("=== TERMINAL REMOTO AQUARIO CONECTADO ===");
+      telnetClient = telnetServer.accept();
+      if (telnetClient) {
+        telnetClient.setTimeout(1);
+        telnetClient.println("=== TERMINAL REMOTO AQUARIO ESP32 CONECTADO ===");
+      }
     } else {
-      telnetServer.available().stop();
+      telnetServer.accept().stop();
     }
   }
 
   web.handleClient();
   tpa.update();
   tempCtrl.update(tpa.isEmAndamento());
-  delay(10);
 }
