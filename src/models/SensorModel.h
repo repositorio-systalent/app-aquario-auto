@@ -11,9 +11,15 @@ private:
   VL53L0X sensorAq;
   VL53L0X sensorRes;
   RtcDS3231<TwoWire> rtc;
-  uint8_t falhasConsecutivasI2C = 0;
 
-  void verificarRecuperacaoI2C(uint16_t dist);
+  uint8_t falhasI2CAq = 0;
+  uint8_t falhasI2CRes = 0;
+  uint16_t ultimaDistAqValida = 0;
+  uint16_t ultimaDistResValida = 0;
+
+  bool configurarSensorAquario();
+  bool configurarSensorReservatorio();
+  uint16_t lerSensorComFiltro(VL53L0X &sensor, uint8_t &contadorFalhas, uint16_t &ultimaValida, bool isAquario);
 
 public:
   SensorModel();

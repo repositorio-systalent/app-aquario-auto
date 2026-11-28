@@ -7,34 +7,56 @@ const float VCC_MV = 3280.0;  // Tensão real medida no pino 3.3V
 
 SensorModel::SensorModel() : rtc(Wire) {}
 
+bool SensorModel::configurarSensorAquario() {
+  digitalWrite(PIN_XSHUT_AQUARIO, LOW);
+  delay(10);
+  digitalWrite(PIN_XSHUT_AQUARIO, HIGH);
+  delay(10);
+
+  sensorAq.setTimeout(50);
+  if (sensorAq.init()) {
+    sensorAq.setAddress(ADDR_VL53_AQUARIO);
+    sensorAq.setMeasurementTimingBudget(100000);
+    sensorAq.startContinuous();
+    return true;
+  }
+  logPrintln("[I2C] Aviso: Sensor VL53L0X Aquario nao respondeu no init.");
+  return false;
+}
+
+bool SensorModel::configurarSensorReservatorio() {
+  digitalWrite(PIN_XSHUT_RESERV, LOW);
+  delay(10);
+  digitalWrite(PIN_XSHUT_RESERV, HIGH);
+  delay(10);
+
+  sensorRes.setTimeout(50);
+  if (sensorRes.init()) {
+    sensorRes.setAddress(ADDR_VL53_RESERV);
+    sensorRes.setMeasurementTimingBudget(100000);
+    sensorRes.startContinuous();
+    return true;
+  }
+  logPrintln("[I2C] Aviso: Sensor VL53L0X Reservatorio nao respondeu no init.");
+  return false;
+}
+
 bool SensorModel::initSensors() {
   Wire.begin(21, 22);
   Wire.setTimeOut(50);
 
   pinMode(PIN_XSHUT_AQUARIO, OUTPUT);
   pinMode(PIN_XSHUT_RESERV, OUTPUT);
+
   digitalWrite(PIN_XSHUT_AQUARIO, LOW);
   digitalWrite(PIN_XSHUT_RESERV, LOW);
   delay(20);
 
-  digitalWrite(PIN_XSHUT_AQUARIO, HIGH);
-  delay(10);
-  if (sensorAq.init()) {
-    sensorAq.setAddress(ADDR_VL53_AQUARIO);
-    sensorAq.setMeasurementTimingBudget(200000);
-    sensorAq.startContinuous();
-  }
-
-  digitalWrite(PIN_XSHUT_RESERV, HIGH);
-  delay(10);
-  if (sensorRes.init()) {
-    sensorRes.setAddress(ADDR_VL53_RESERV);
-    sensorRes.setMeasurementTimingBudget(200000);
-    sensorRes.startContinuous();
-  }
+  bool okAq = configurarSensorAquario();
+  bool okRes = configurarSensorReservatorio();
 
   rtc.Begin();
-  return true;
+  return (okAq && okRes);
 }
 
 void SensorModel::sincronizarNTPeAtualizarRTC() {
@@ -71,39 +93,68 @@ float SensorModel::getTemperatura() {
   return AquarioLogic::calcularTemperaturaNTC(rNtc);
 }
 
-void SensorModel::verificarRecuperacaoI2C(uint16_t dist) {
-  if (dist >= 8000) {
-    falhasConsecutivasI2C++;
-    if (falhasConsecutivasI2C >= 10) {
-      logPrintln("[I2C-RECUPERACAO] Barramento I2C travado (>=8000). Reinicializando sensores VL53L0X...");
-      falhasConsecutivasI2C = 0;
-      Wire.end();
-      delay(20);
-      initSensors();
+uint16_t SensorModel::lerSensorComFiltro(VL53L0X &sensor, uint8_t &contadorFalhas, uint16_t &ultimaValida, bool isAquario) {
+  uint16_t amostrasValidas[3];
+  uint8_t qtdValidas = 0;
+
+  for (int i = 0; i < 3; i++) {
+    uint16_t leitura = sensor.readRangeContinuousMillimeters();
+    if (!sensor.timeoutOccurred() && leitura > 0 && leitura < 2000) {
+      amostrasValidas[qtdValidas++] = leitura;
     }
-  } else if (dist > 0) {
-    falhasConsecutivasI2C = 0;
+    if (i < 2) delay(2);
   }
+
+  if (qtdValidas > 0) {
+    contadorFalhas = 0;
+    uint16_t resultado = amostrasValidas[0];
+
+    if (qtdValidas == 2) {
+      resultado = (amostrasValidas[0] + amostrasValidas[1]) / 2;
+    } else if (qtdValidas == 3) {
+      if (amostrasValidas[0] > amostrasValidas[1]) {
+        uint16_t t = amostrasValidas[0]; amostrasValidas[0] = amostrasValidas[1]; amostrasValidas[1] = t;
+      }
+      if (amostrasValidas[1] > amostrasValidas[2]) {
+        uint16_t t = amostrasValidas[1]; amostrasValidas[1] = amostrasValidas[2]; amostrasValidas[2] = t;
+      }
+      if (amostrasValidas[0] > amostrasValidas[1]) {
+        uint16_t t = amostrasValidas[0]; amostrasValidas[0] = amostrasValidas[1]; amostrasValidas[1] = t;
+      }
+      resultado = amostrasValidas[1];
+    }
+
+    ultimaValida = resultado;
+    return resultado;
+  }
+
+  contadorFalhas++;
+  if (contadorFalhas >= 3) {
+    logPrintf("[I2C-XSHUT] Falha no sensor %s (65535/timeout). Resetando via XSHUT...\n",
+              isAquario ? "AQUARIO" : "RESERVATORIO");
+    contadorFalhas = 0;
+    Wire.end();
+    delay(10);
+    Wire.begin(21, 22);
+    Wire.setTimeOut(50);
+
+    if (isAquario) {
+      configurarSensorAquario();
+    } else {
+      configurarSensorReservatorio();
+    }
+    return 8191;
+  }
+
+  return (ultimaValida > 0) ? ultimaValida : 8191;
 }
 
 uint16_t SensorModel::getDistanciaAquario() {
-  uint16_t dist = sensorAq.readRangeContinuousMillimeters();
-  if (sensorAq.timeoutOccurred() || dist >= 8000) {
-    delay(5);
-    dist = sensorAq.readRangeContinuousMillimeters();
-  }
-  verificarRecuperacaoI2C(dist);
-  return dist;
+  return lerSensorComFiltro(sensorAq, falhasI2CAq, ultimaDistAqValida, true);
 }
 
 uint16_t SensorModel::getDistanciaReservatorio() {
-  uint16_t dist = sensorRes.readRangeContinuousMillimeters();
-  if (sensorRes.timeoutOccurred() || dist >= 8000) {
-    delay(5);
-    dist = sensorRes.readRangeContinuousMillimeters();
-  }
-  verificarRecuperacaoI2C(dist);
-  return dist;
+  return lerSensorComFiltro(sensorRes, falhasI2CRes, ultimaDistResValida, false);
 }
 
 float SensorModel::getVolumeAquario(const SystemConfig &config) {

@@ -72,9 +72,9 @@ inline float calcularPercentualReservatorio(uint16_t distAtualMm, uint16_t distC
 
 inline float calcularTemperaturaNTC(float resistenciaOhms) {
   if (resistenciaOhms <= 0.0f) return NAN;
-  const float R0 = 100000.0f;  // NTC 100k a 25°C
-  const float T0 = 298.15f;    // 25°C em Kelvin
-  const float BETA = 3750.0f;  // Beta calibrado do sensor
+  const float R0 = 100000.0f;   // NTC 100k a 25°C
+  const float T0 = 298.15f;     // 25°C em Kelvin
+  const float BETA = 3750.0f;   // Beta calibrado do sensor
 
   float steinhart = log(resistenciaOhms / R0) / BETA;
   steinhart += 1.0f / T0;
@@ -158,10 +158,7 @@ inline uint32_t calcularProximoEpochTPA(
     int periodicidade,
     bool aposCicloConcluido) {
 
-  // Zera os segundos do minuto atual para calcular o início exato do dia
   uint32_t segNoDiaAtual = (uint32_t)(horaAtual * 3600 + minAtual * 60);
-  uint32_t inicioDiaEpoch = epochAtual - (epochAtual % 86400UL);
-  // Ajuste caso epochAtual seja hora local vs UTC: calcula delta relativo a segNoDiaAtual
   uint32_t baseMeiaNoite = epochAtual - segNoDiaAtual;
 
   uint32_t alvoH1 = baseMeiaNoite + (uint32_t)(h1 * 3600 + m1 * 60);
