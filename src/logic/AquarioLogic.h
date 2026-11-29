@@ -92,12 +92,24 @@ enum MotivoFimEtapaTPA {
   TPA_FIM_ERRO_SENSOR
 };
 
+enum AcaoInicioTPA {
+  TPA_INICIAR_OK = 0,
+  TPA_ADIAR_RETRY_SENSOR,
+  TPA_ABORTAR_RESERVATORIO_VAZIO,
+  TPA_IGNORAR_OCUPADO
+};
+
+// Avalia se a TPA deve iniciar, adiar por 15 min (falha sensor reservatório) ou abortar (reservatório vazio)
+inline AcaoInicioTPA avaliarInicioTPA(bool jaEmAndamento, uint16_t distResMm, uint16_t resDistMinMm) {
+  if (jaEmAndamento) return TPA_IGNORAR_OCUPADO;
+  if (distResMm == 0 || distResMm >= 2000) return TPA_ADIAR_RETRY_SENSOR;
+  if (distResMm >= resDistMinMm) return TPA_ABORTAR_RESERVATORIO_VAZIO;
+  return TPA_INICIAR_OK;
+}
+
 // Valida se a TPA pode iniciar com base no estado atual e nível do reservatório
 inline bool podeIniciarTPA(bool jaEmAndamento, uint16_t distResMm, uint16_t resDistMinMm) {
-  if (jaEmAndamento) return false;
-  if (distResMm == 0 || distResMm >= 2000) return false;
-  if (distResMm >= resDistMinMm) return false;
-  return true;
+  return avaliarInicioTPA(jaEmAndamento, distResMm, resDistMinMm) == TPA_INICIAR_OK;
 }
 
 // Avalia condição de parada da Etapa 1 (Drenagem)
@@ -227,6 +239,21 @@ inline bool precisaReposicaoNivel(
 
   uint16_t limiteDisparoMm = aqDistMaxMm + toleranciaQuedaMm;
   return distAqMm >= limiteDisparoMm;
+}
+
+// ============================================================================
+// 5. ELEGIBILIDADE DE ENVIO DE TELEMETRIA AO SERVIDOR EXTERNO
+// ============================================================================
+
+inline bool deveEnviarTelemetria(
+    bool servidorAtivo,
+    bool wifiConectado,
+    bool operacaoEmAndamento,
+    uint32_t agoraMs,
+    uint32_t ultimoEnvioMs,
+    uint32_t intervaloMs = 60000UL) {
+  if (!servidorAtivo || !wifiConectado || operacaoEmAndamento) return false;
+  return ((uint32_t)(agoraMs - ultimoEnvioMs) >= intervaloMs);
 }
 
 } // namespace AquarioLogic

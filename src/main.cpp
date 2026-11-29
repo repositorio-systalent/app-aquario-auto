@@ -10,6 +10,8 @@
 #include "controllers/TPAController.h"
 #include "controllers/TempController.h"
 #include "controllers/WebController.h"
+#include "views/WebViews.h"
+#include "network/TelemetryClient.h"
 
 #define WDT_TIMEOUT_SEG 20
 
@@ -21,6 +23,9 @@ WebController web(sysConfig, sensores, tpa, tempCtrl);
 
 WiFiServer telnetServer(23);
 WiFiClient telnetClient;
+
+static uint32_t ultimoCheckWifiMs = 0;
+static uint32_t ultimoPushTelemetriaMs = 0;
 
 void logPrint(const String &msg) {
   Serial.print(msg);
@@ -78,17 +83,17 @@ void setupOTA() {
 
 const char* obterMotivoReset(esp_reset_reason_t reason) {
   switch (reason) {
-    case ESP_RST_POWERON: return "POWERON (Energia ligada/religada)";
-    case ESP_RST_EXT: return "EXT (Pino EN/Reset externo)";
-    case ESP_RST_SW: return "SW (Reinicio via software / ESP.restart)";
-    case ESP_RST_PANIC: return "PANIC (Crash/Excecao no firmware)";
-    case ESP_RST_INT_WDT: return "INT_WDT (Watchdog de interrupcao)";
-    case ESP_RST_TASK_WDT: return "TASK_WDT (Travamento do loop > 20s)";
-    case ESP_RST_WDT: return "WDT (Outro Watchdog de hardware)";
+    case ESP_RST_POWERON:   return "POWERON (Energia ligada/religada)";
+    case ESP_RST_EXT:       return "EXT (Pino EN/Reset externo)";
+    case ESP_RST_SW:        return "SW (Reinicio via software / ESP.restart)";
+    case ESP_RST_PANIC:     return "PANIC (Crash/Excecao no firmware)";
+    case ESP_RST_INT_WDT:   return "INT_WDT (Watchdog de interrupcao)";
+    case ESP_RST_TASK_WDT:  return "TASK_WDT (Travamento do loop > 20s)";
+    case ESP_RST_WDT:       return "WDT (Outro Watchdog de hardware)";
     case ESP_RST_DEEPSLEEP: return "DEEPSLEEP (Saida de sono profundo)";
-    case ESP_RST_BROWNOUT: return "BROWNOUT (Queda de tensao na alimentacao!)";
-    case ESP_RST_SDIO: return "SDIO (Reset via SDIO)";
-    default: return "DESCONHECIDO";
+    case ESP_RST_BROWNOUT:  return "BROWNOUT (Queda de tensao na alimentacao!)";
+    case ESP_RST_SDIO:      return "SDIO (Reset via SDIO)";
+    default:                return "DESCONHECIDO";
   }
 }
 
@@ -97,7 +102,6 @@ void setup() {
   delay(500);
   Serial.printf("[SYS] SDK Version: %s\n", ESP.getSdkVersion());
 
-  // Reconfigura o Watchdog já inicializado pelo core Arduino 3.x
   esp_task_wdt_config_t wdt_config = {
     .timeout_ms = WDT_TIMEOUT_SEG * 1000,
     .idle_core_mask = (1 << portNUM_PROCESSORS) - 1,
@@ -110,10 +114,10 @@ void setup() {
   StorageModel::initSD();
   StorageModel::loadConfig(sysConfig);
   StorageModel::incrementBootCounter(sysConfig);
+  TelemetryClient::init(sysConfig);
 
   sensores.initSensors();
 
-  // Registra o motivo exato do último boot no log de erros (ignora reinício intencional via software)
   esp_reset_reason_t motivo = esp_reset_reason();
   if (motivo != ESP_RST_SW) {
     char msgBoot[160];
@@ -127,6 +131,8 @@ void setup() {
   tempCtrl.init();
 
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);
   WiFi.begin(sysConfig.wifi_ssid, sysConfig.wifi_pass);
   Serial.printf("[WIFI] Conectando a %s", sysConfig.wifi_ssid);
 
@@ -155,7 +161,6 @@ void loop() {
   esp_task_wdt_reset();
   ArduinoOTA.handle();
 
-  // Gerencia conexões Telnet sem bloquear o loop
   if (telnetServer.hasClient()) {
     if (!telnetClient || !telnetClient.connected()) {
       if (telnetClient) telnetClient.stop();
@@ -172,4 +177,35 @@ void loop() {
   web.handleClient();
   tpa.update();
   tempCtrl.update(tpa.isEmAndamento());
+
+  // Tarefas de rede não críticas executadas SOMENTE fora de ciclos ativos de bombas
+  if (!tpa.isEmAndamento()) {
+    uint32_t agoraMs = millis();
+
+  // Reconexão ativa do Wi-Fi a cada 30 segundos (apenas fora de ciclos de bombas)
+  if (!tpa.isEmAndamento() && (uint32_t)(agoraMs - ultimoCheckWifiMs) >= 30000UL) {
+    ultimoCheckWifiMs = agoraMs;
+    if (WiFi.status() != WL_CONNECTED) {
+      logPrintln("[WIFI-RECOVERY] Conexao perdida. Tentando reconectar...");
+      WiFi.disconnect();
+      WiFi.reconnect();
+    }
+  }
+
+  // Push periódico de telemetria validado pela regra pura de AquarioLogic
+  if (AquarioLogic::deveEnviarTelemetria(
+        sysConfig.servidor_ativo,
+        WiFi.status() == WL_CONNECTED,
+        tpa.isEmAndamento(),
+        agoraMs,
+        ultimoPushTelemetriaMs,
+        60000UL)) {
+    ultimoPushTelemetriaMs = agoraMs;
+    String statusJson = WebViews::renderStatusJson(sensores, sysConfig, tpa, tempCtrl);
+    TelemetryClient::enviarTelemetria(statusJson);
+  }
+
+
+
+  }
 }

@@ -11,6 +11,17 @@ static uint32_t tempoTotalEnchimento = 0;
 static uint8_t falhasSensorDrenagem = 0;
 static uint8_t falhasSensorEnchimento = 0;
 
+// Realiza até 3 leituras do reservatório antes de declarar falha de sensor
+static uint16_t lerDistanciaReservatorioSegura(SensorModel &sensores) {
+  uint16_t dist = 8191;
+  for (int i = 0; i < 3; i++) {
+    dist = sensores.getDistanciaReservatorio();
+    if (dist > 0 && dist < 2000) return dist;
+    delay(250);
+  }
+  return dist;
+}
+
 void TPAController::init() {
   pinMode(PIN_RELE_DRENAGEM, OUTPUT);
   pinMode(PIN_RELE_ENCHIMENTO, OUTPUT);
@@ -46,7 +57,7 @@ void TPAController::init() {
 
 void TPAController::atualizarLedsReservatorio() {
   uint16_t distRes = sensores.getDistanciaReservatorio();
-  if (distRes == 0 || distRes >= 8000) return; // Ignora falha momentânea de I2C
+  if (distRes == 0 || distRes >= 8000) return;
 
   float percRes = sensores.getPercentualReservatorio(config);
 
@@ -75,13 +86,26 @@ void TPAController::iniciarEnchimentoComEstabilizacao(bool modoReposicao) {
 }
 
 void TPAController::dispararTPA() {
-  uint16_t distRes = sensores.getDistanciaReservatorio();
-  if (!AquarioLogic::podeIniciarTPA(estado != IDLE, distRes, config.res_dist_min_mm)) {
-    if (estado == IDLE) {
-      logPrintln("[TPA-BLOQUEIO] Reservatorio vazio ou sensor invalido! TPA abortada por seguranca.");
-      StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA abortada: Reservatorio vazio ou sensor invalido");
-      recalcularProximaTPAAposCiclo();
-    }
+  uint16_t distRes = lerDistanciaReservatorioSegura(sensores);
+  AquarioLogic::AcaoInicioTPA acao = AquarioLogic::avaliarInicioTPA(
+    estado != IDLE, distRes, config.res_dist_min_mm
+  );
+
+  if (acao == AquarioLogic::TPA_IGNORAR_OCUPADO) return;
+
+  if (acao == AquarioLogic::TPA_ADIAR_RETRY_SENSOR) {
+    logPrintf("[TPA-RETRY] Leitura invalida no reservatorio (%u mm). Reagendando TPA para +15 min...\n", distRes);
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA adiada 15 min: falha momentanea sensor reservatorio");
+    config.proxima_tpa_epoch = sensores.getEpochAtual() + 900UL;
+    StorageModel::saveConfig(config);
+    return;
+  }
+
+  if (acao == AquarioLogic::TPA_ABORTAR_RESERVATORIO_VAZIO) {
+    logPrintf("[TPA-BLOQUEIO] Reservatorio vazio (%u mm >= %u mm)! TPA abortada por seguranca.\n",
+              distRes, config.res_dist_min_mm);
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA abortada: Reservatorio vazio");
+    recalcularProximaTPAAposCiclo();
     return;
   }
 
@@ -95,15 +119,17 @@ void TPAController::dispararTPA() {
   digitalWrite(PIN_RELE_DRENAGEM, LOW);
 }
 
-void TPAController::dispararReposicaoNivel() {
-  uint16_t distAq = sensores.getDistanciaAquario();
-  uint16_t distRes = sensores.getDistanciaReservatorio();
 
-  if (!AquarioLogic::podeIniciarTPA(estado != IDLE, distRes, config.res_dist_min_mm)) {
-    if (estado == IDLE) {
-      logPrintln("[NIVEL-BLOQUEIO] Reservatorio vazio ou sensor invalido! Reposicao de nivel cancelada.");
-      StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Reposicao de nivel abortada: Reservatorio vazio ou sensor invalido");
-    }
+
+void TPAController::dispararReposicaoNivel() {
+  if (estado != IDLE) return;
+
+  uint16_t distAq = sensores.getDistanciaAquario();
+  uint16_t distRes = lerDistanciaReservatorioSegura(sensores);
+
+  if (!AquarioLogic::podeIniciarTPA(false, distRes, config.res_dist_min_mm)) {
+    logPrintf("[NIVEL-BLOQUEIO] Reservatorio vazio ou sensor invalido (%u mm)! Reposicao cancelada.\n", distRes);
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Reposicao de nivel abortada: Reservatorio vazio ou sensor invalido");
     return;
   }
 
@@ -248,16 +274,15 @@ void TPAController::update() {
     }
   }
 
-  // Etapa 1: Drenagem (exclusiva da TPA)
   if (estado == DRENANDO) {
     uint32_t segDecorridos = (uint32_t)(millis() - tempoInicioEtapa) / 1000UL;
     uint16_t distAq = sensores.getDistanciaAquario();
 
     if (distAq == 0 || distAq >= 2000) {
       falhasSensorDrenagem++;
-      if (falhasSensorDrenagem >= 3) {
+      if (falhasSensorDrenagem >= 2) {
         digitalWrite(PIN_RELE_DRENAGEM, HIGH);
-        logPrintf("[TPA-SEGURANCA] Falha consecutiva no sensor do aquario (%u mm) durante drenagem! Abortando TPA.\n", distAq);
+        logPrintf("[TPA-SEGURANCA] Falha no sensor do aquario (%u mm) durante drenagem! Abortando TPA.\n", distAq);
         StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA abortada: Falha sensor aquario durante drenagem");
         if (tpaManualEmAndamento) {
           tpaManualEmAndamento = false;
@@ -288,7 +313,6 @@ void TPAController::update() {
       estado = PAUSA_POS_DRENO;
     }
   }
-  // Etapa 1.5: Pausa configurável após drenagem
   else if (estado == PAUSA_POS_DRENO) {
     uint32_t segPausa = (uint32_t)(millis() - tempoInicioEtapa) / 1000UL;
 
@@ -297,7 +321,6 @@ void TPAController::update() {
       iniciarEnchimentoComEstabilizacao(false);
     }
   }
-  // Etapa 2: Enchimento (compartilhado entre TPA e Reposição de Nível)
   else if (estado == ENCHENDO) {
     uint32_t segDecorridos = (uint32_t)(millis() - tempoInicioEtapa) / 1000UL;
     uint16_t distAq = sensores.getDistanciaAquario();
@@ -340,7 +363,6 @@ void TPAController::update() {
       }
     }
   }
-  // Etapa 3: Estabilização pós-enchimento com compensação de vasos comunicantes
   else if (estado == ESTABILIZANDO) {
     uint32_t segEstab = (uint32_t)(millis() - tempoInicioEtapa) / 1000UL;
 
@@ -417,12 +439,23 @@ String TPAController::getNomeEstado() const {
 }
 
 void TPAController::dispararTPAManual() {
-  uint16_t distRes = sensores.getDistanciaReservatorio();
-  if (!AquarioLogic::podeIniciarTPA(estado != IDLE, distRes, config.res_dist_min_mm)) {
-    if (estado == IDLE) {
-      logPrintln("[TPA-BLOQUEIO] Reservatorio vazio ou sensor invalido! TPA manual abortada por seguranca.");
-      StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA manual abortada: Reservatorio vazio ou sensor invalido");
-    }
+  uint16_t distRes = lerDistanciaReservatorioSegura(sensores);
+  AquarioLogic::AcaoInicioTPA acao = AquarioLogic::avaliarInicioTPA(
+    estado != IDLE, distRes, config.res_dist_min_mm
+  );
+
+  if (acao == AquarioLogic::TPA_IGNORAR_OCUPADO) return;
+
+  if (acao == AquarioLogic::TPA_ADIAR_RETRY_SENSOR) {
+    logPrintf("[TPA-BLOQUEIO] Falha no sensor do reservatorio (%u mm)! TPA manual abortada.\n", distRes);
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA manual abortada: Falha no sensor do reservatorio");
+    return;
+  }
+
+  if (acao == AquarioLogic::TPA_ABORTAR_RESERVATORIO_VAZIO) {
+    logPrintf("[TPA-BLOQUEIO] Reservatorio vazio (%u mm >= %u mm)! TPA manual abortada.\n",
+              distRes, config.res_dist_min_mm);
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA manual abortada: Reservatorio vazio");
     return;
   }
 
