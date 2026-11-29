@@ -2,7 +2,8 @@
 #include "logic/AquarioLogic.h"
 #include <math.h>
 
-const float R_FIXO = 9800.0;  // Resistor fixo medido no multímetro
+//const float R_FIXO = 9800.0;  // Resistor fixo medido no multímetro
+const float R_FIXO = 10000.0;  // Resistor fixo medido no multímetro
 const float VCC_MV = 3280.0;  // Tensão real medida no pino 3.3V
 
 SensorModel::SensorModel() : rtc(Wire) {}

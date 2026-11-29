@@ -88,12 +88,14 @@ enum MotivoFimEtapaTPA {
   TPA_CONTINUAR = 0,
   TPA_FIM_NIVEL_ATINGIDO,
   TPA_FIM_TIMEOUT_SEGURANCA,
-  TPA_FIM_RESERVATORIO_VAZIO
+  TPA_FIM_RESERVATORIO_VAZIO,
+  TPA_FIM_ERRO_SENSOR
 };
 
 // Valida se a TPA pode iniciar com base no estado atual e nível do reservatório
 inline bool podeIniciarTPA(bool jaEmAndamento, uint16_t distResMm, uint16_t resDistMinMm) {
   if (jaEmAndamento) return false;
+  if (distResMm == 0 || distResMm >= 2000) return false;
   if (distResMm >= resDistMinMm) return false;
   return true;
 }
@@ -115,17 +117,22 @@ inline MotivoFimEtapaTPA avaliarEtapaDrenagem(
 }
 
 // Avalia condição de parada da Etapa 2 (Enchimento)
-// Prioridade de segurança: Reservatório Vazio > Timeout > Nível Alvo
+// Prioridade de segurança: Falha de Sensor > Reservatório Vazio > Timeout > Nível Alvo
 inline MotivoFimEtapaTPA avaliarEtapaEnchimento(
     uint16_t distAqMm,
     uint16_t aqDistMaxMm,
     uint16_t distResMm,
     uint16_t resDistMinMm,
     uint32_t tempoTotalEnchimentoSeg,
-    uint32_t tempoMaxEnchimentoSeg) {
+    uint32_t tempoMaxEnchimentoSeg,
+    uint8_t falhasSensorConsecutivas = 0) {
 
   bool leituraAqValida = (distAqMm > 0 && distAqMm < 2000);
   bool leituraResValida = (distResMm > 0 && distResMm < 2000);
+
+  if (!leituraAqValida && falhasSensorConsecutivas >= 3) {
+    return TPA_FIM_ERRO_SENSOR;
+  }
 
   bool resEsvaziou = (leituraResValida && distResMm >= resDistMinMm);
   if (resEsvaziou) return TPA_FIM_RESERVATORIO_VAZIO;
@@ -164,7 +171,6 @@ inline uint32_t calcularProximoEpochTPA(
   uint32_t alvoH1 = baseMeiaNoite + (uint32_t)(h1 * 3600 + m1 * 60);
   uint32_t alvoH2 = baseMeiaNoite + (uint32_t)(h2 * 3600 + m2 * 60);
 
-  // Se acabou de concluir um ciclo, exige que o próximo horário seja estritamente futuro (> epochAtual)
   if (!aposCicloConcluido) {
     if (alvoH1 >= epochAtual) return alvoH1;
     if (periodicidade == 2 && alvoH2 >= epochAtual) return alvoH2;
@@ -180,17 +186,15 @@ inline uint32_t calcularProximoEpochTPA(
 // 4. CONTROLE AUTOMÁTICO DE NÍVEL (EVAPORAÇÃO) E TRAVA DE TRANSBORDO
 // ============================================================================
 
-// Retorna true se o nível atual ultrapassou 1 cm (10 mm) acima do nível cheio (distância menor)
 inline bool bloquearEnchimentoPorNivelAlto(
     uint16_t distAqMm,
     uint16_t aqDistMaxMm,
     uint16_t margemSegurancaMm = 10) {
-  if (distAqMm == 0 || distAqMm >= 2000) return true; // Falha de sensor bloqueia por segurança
+  if (distAqMm == 0 || distAqMm >= 2000) return true;
   uint16_t limiteCriticoSuperiorMm = (aqDistMaxMm > margemSegurancaMm) ? (aqDistMaxMm - margemSegurancaMm) : 0;
   return distAqMm <= limiteCriticoSuperiorMm;
 }
 
-// Avalia se chegou o horário diário de validar o nível e se ainda não foi validado hoje
 inline bool deveValidarNivelNoHorario(
     bool controleAtivo,
     bool operacaoEmAndamento,
@@ -206,16 +210,12 @@ inline bool deveValidarNivelNoHorario(
   uint32_t baseMeiaNoite = epochAtual - segNoDiaAtual;
   uint32_t alvoHojeEpoch = baseMeiaNoite + (uint32_t)(horaAlvo * 3600 + minAlvo * 60);
 
-  // Ainda não chegou o horário configurado hoje
   if (epochAtual < alvoHojeEpoch) return false;
-
-  // Já foi validado hoje (após ou no horário alvo de hoje)
   if (ultimaValidacaoEpoch >= alvoHojeEpoch) return false;
 
   return true;
 }
 
-// Avalia se a água evaporou além do limite tolerável e precisa repor até o nível cheio
 inline bool precisaReposicaoNivel(
     uint16_t distAqMm,
     uint16_t aqDistMaxMm,
@@ -223,7 +223,7 @@ inline bool precisaReposicaoNivel(
     uint16_t distResMm,
     uint16_t resDistMinMm) {
   if (distAqMm == 0 || distAqMm >= 2000) return false;
-  if (distResMm == 0 || distResMm >= resDistMinMm) return false; // Reservatório vazio ou inválido
+  if (distResMm == 0 || distResMm >= resDistMinMm) return false;
 
   uint16_t limiteDisparoMm = aqDistMaxMm + toleranciaQuedaMm;
   return distAqMm >= limiteDisparoMm;
