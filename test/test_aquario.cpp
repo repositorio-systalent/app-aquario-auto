@@ -102,16 +102,20 @@ void test_tpa_etapa_drenagem() {
 
 void test_tpa_etapa_enchimento() {
   // Enchendo normalmente (160 mm > 140 mm alvo, res 300 mm < 680 mm, tempo 40s < 150s)
-  TEST_ASSERT_EQUAL(TPA_CONTINUAR, avaliarEtapaEnchimento(160, 140, 300, 680, 40, 150));
+  TEST_ASSERT_EQUAL(TPA_CONTINUAR, avaliarEtapaEnchimento(160, 140, 300, 680, 40, 150, 0));
+
+  // Falha do sensor do aquário (8191 ou 0 mm) -> corta IMEDIATAMENTE na 1ª falha reportada
+  TEST_ASSERT_EQUAL(TPA_FIM_ERRO_SENSOR, avaliarEtapaEnchimento(8191, 140, 300, 680, 15, 150, 1));
+  TEST_ASSERT_EQUAL(TPA_FIM_ERRO_SENSOR, avaliarEtapaEnchimento(0, 140, 300, 680, 15, 150, 1));
 
   // Atingiu nível máximo do aquário (140 mm) -> vai para estabilização
-  TEST_ASSERT_EQUAL(TPA_FIM_NIVEL_ATINGIDO, avaliarEtapaEnchimento(140, 140, 350, 680, 65, 150));
+  TEST_ASSERT_EQUAL(TPA_FIM_NIVEL_ATINGIDO, avaliarEtapaEnchimento(140, 140, 350, 680, 65, 150, 0));
 
-  // Reservatório esvaziou no meio do enchimento (680 mm) -> prioridade máxima de corte
-  TEST_ASSERT_EQUAL(TPA_FIM_RESERVATORIO_VAZIO, avaliarEtapaEnchimento(155, 140, 680, 680, 50, 150));
+  // Reservatório esvaziou no meio do enchimento (680 mm) -> prioridade sobre timeout e nível
+  TEST_ASSERT_EQUAL(TPA_FIM_RESERVATORIO_VAZIO, avaliarEtapaEnchimento(155, 140, 680, 680, 50, 150, 0));
 
   // Estouro de tempo total de enchimento (150s) -> corta por timeout
-  TEST_ASSERT_EQUAL(TPA_FIM_TIMEOUT_SEGURANCA, avaliarEtapaEnchimento(150, 140, 400, 680, 150, 150));
+  TEST_ASSERT_EQUAL(TPA_FIM_TIMEOUT_SEGURANCA, avaliarEtapaEnchimento(150, 140, 400, 680, 150, 150, 0));
 }
 
 void test_tpa_estabilizacao_e_pulso_complementar() {
@@ -127,7 +131,6 @@ void test_tpa_estabilizacao_e_pulso_complementar() {
 }
 
 void test_tpa_agendamento_1x_e_2x_dia() {
-  // Base: 08:00 (28800s no dia), epoch fictício 1000000 + 28800 = 1028800
   uint32_t baseDia = 1000000UL;
   uint32_t epoch08h00 = baseDia + (8 * 3600);
 
@@ -157,7 +160,6 @@ void test_tpa_agendamento_1x_e_2x_dia() {
 
 void test_nivel_trava_seguranca_bomba_manual() {
   // Aquário cheio = 140 mm. 1 cm (10 mm) acima do cheio = 130 mm ou menor.
-  // Nível normal (145 mm) ou cheio exato (140 mm) -> permitido
   TEST_ASSERT_FALSE(bloquearEnchimentoPorNivelAlto(145, 140, 10));
   TEST_ASSERT_FALSE(bloquearEnchimentoPorNivelAlto(140, 140, 10));
   TEST_ASSERT_FALSE(bloquearEnchimentoPorNivelAlto(131, 140, 10));
@@ -177,32 +179,17 @@ void test_nivel_horario_validacao_diaria() {
   uint32_t epoch15h00 = baseDia + (15 * 3600);
   uint32_t epoch15h10 = baseDia + (15 * 3600) + (10 * 60);
 
-  // Antes das 15:00 -> não valida
   TEST_ASSERT_FALSE(deveValidarNivelNoHorario(true, false, epoch14h59, 14, 59, 15, 0, 0));
-
-  // Às 15:00 sem ter validado hoje -> DISPARA validação
   TEST_ASSERT_TRUE(deveValidarNivelNoHorario(true, false, epoch15h00, 15, 0, 15, 0, 0));
-
-  // Às 15:10 já tendo validado às 15:00 -> NÃO repete no mesmo dia
   TEST_ASSERT_FALSE(deveValidarNivelNoHorario(true, false, epoch15h10, 15, 10, 15, 0, epoch15h00));
-
-  // Se houver TPA em andamento às 15:00 -> aguarda terminar
   TEST_ASSERT_FALSE(deveValidarNivelNoHorario(true, true, epoch15h00, 15, 0, 15, 0, 0));
-
-  // Controle desativado -> não valida
   TEST_ASSERT_FALSE(deveValidarNivelNoHorario(false, false, epoch15h00, 15, 0, 15, 0, 0));
 }
 
 void test_nivel_disparo_reposicao_evaporacao() {
-  // Cheio = 140 mm, tolerância queda = 10 mm -> dispara a partir de 150 mm
-  // Evaporação pequena (145 mm < 150 mm) -> não liga bomba
   TEST_ASSERT_FALSE(precisaReposicaoNivel(145, 140, 10, 300, 680));
-
-  // Atingiu ou passou o limite tolerável (150 mm / 155 mm) -> DISPARA reposição
   TEST_ASSERT_TRUE(precisaReposicaoNivel(150, 140, 10, 300, 680));
   TEST_ASSERT_TRUE(precisaReposicaoNivel(155, 140, 10, 300, 680));
-
-  // Reservatório vazio (680 mm) ou leitura inválida -> bloqueia reposição
   TEST_ASSERT_FALSE(precisaReposicaoNivel(155, 140, 10, 680, 680));
   TEST_ASSERT_FALSE(precisaReposicaoNivel(8191, 140, 10, 300, 680));
 }
@@ -222,7 +209,7 @@ int main(int argc, char **argv) {
   RUN_TEST(test_tpa_etapa_enchimento);
   RUN_TEST(test_tpa_estabilizacao_e_pulso_complementar);
   RUN_TEST(test_tpa_agendamento_1x_e_2x_dia);
-  //Segurança da hidraulica
+  // Segurança da hidráulica
   RUN_TEST(test_nivel_trava_seguranca_bomba_manual);
   RUN_TEST(test_nivel_horario_validacao_diaria);
   RUN_TEST(test_nivel_disparo_reposicao_evaporacao);

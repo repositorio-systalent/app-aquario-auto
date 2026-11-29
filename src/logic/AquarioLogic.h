@@ -125,12 +125,12 @@ inline MotivoFimEtapaTPA avaliarEtapaEnchimento(
     uint16_t resDistMinMm,
     uint32_t tempoTotalEnchimentoSeg,
     uint32_t tempoMaxEnchimentoSeg,
-    uint8_t falhasSensorConsecutivas = 0) {
+    uint8_t falhasSensorConsecutivas = 1) {
 
   bool leituraAqValida = (distAqMm > 0 && distAqMm < 2000);
   bool leituraResValida = (distResMm > 0 && distResMm < 2000);
 
-  if (!leituraAqValida && falhasSensorConsecutivas >= 3) {
+  if (!leituraAqValida && falhasSensorConsecutivas >= 1) {
     return TPA_FIM_ERRO_SENSOR;
   }
 
