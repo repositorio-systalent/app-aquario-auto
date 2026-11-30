@@ -89,6 +89,15 @@ void WebController::init() {
     server.send(200, "application/json", WebViews::renderSuccessJson("TPA manual iniciada!"));
   });
 
+  server.on("/api/nivel/start", HTTP_POST, [this]() {
+    if (tpa.isEmAndamento()) {
+      server.send(400, "application/json", WebViews::renderErrorJson("Ja existe uma operacao em andamento"));
+      return;
+    }
+    tpa.dispararReposicaoNivel();
+    server.send(200, "application/json", WebViews::renderSuccessJson("Validacao de nivel executada!"));
+  });
+
   server.onNotFound([this]() { handleNotFound(); });
 
   server.begin();
