@@ -73,4 +73,8 @@ struct SystemConfig {
   float temp_max_desliga;
 
   uint32_t boot_counter;
+
+  char device_id[32];
+  char device_nome[32];
+  char ip_local[20];
 };
