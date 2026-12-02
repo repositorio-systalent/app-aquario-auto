@@ -47,11 +47,11 @@ public:
       distAq, config.aq_dist_max_mm, MARGEM_SEGURANCA_TRANSBORDO_MM
     );
 
-    String mac = WiFi.macAddress();
-    mac.replace(":", "");
-    doc["device_id"] = "ESP32-" + mac.substring(6);
-    doc["device_nome"] = config.device_nome[0] != '\0' ? config.device_nome : ("Aquario-" + mac.substring(6));
-    doc["ip_local"] = WiFi.localIP().toString();
+    //String mac = WiFi.macAddress();
+    //mac.replace(":", "");
+    //doc["device_id"] = "ESP32-" + mac.substring(6);
+    //doc["device_nome"] = config.device_nome[0] != '\0' ? config.device_nome : ("Aquario-" + mac.substring(6));
+    //doc["ip_local"] = WiFi.localIP().toString();
 
     String jsonResponse;
     serializeJson(doc, jsonResponse);
