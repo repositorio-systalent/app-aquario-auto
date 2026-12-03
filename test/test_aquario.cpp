@@ -7,10 +7,10 @@ using namespace AquarioLogic;
 // ============================================================================
 // SUÍTE 1: SENSORES (NTC 100k Beta 3750 & RESERVATÓRIO)
 // ============================================================================
-void test_ntc_100k_beta_3750() {
-  TEST_ASSERT_FLOAT_WITHIN(0.05f, 25.0f, calcularTemperaturaNTC(100000.0f));
-  TEST_ASSERT_FLOAT_WITHIN(0.3f, 20.0f, calcularTemperaturaNTC(123500.0f));
-  TEST_ASSERT_FLOAT_WITHIN(0.3f, 30.0f, calcularTemperaturaNTC(81400.0f));
+void test_ntc_10k_beta_3950() {
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 25.0f, calcularTemperaturaNTC(10000.0f));
+  TEST_ASSERT_FLOAT_WITHIN(0.3f, 20.0f, calcularTemperaturaNTC(12545.0f));
+  TEST_ASSERT_FLOAT_WITHIN(0.3f, 30.0f, calcularTemperaturaNTC(8026.0f));
   TEST_ASSERT_TRUE(isnan(calcularTemperaturaNTC(0.0f)));
   TEST_ASSERT_TRUE(isnan(calcularTemperaturaNTC(-10.0f)));
 }
@@ -193,7 +193,7 @@ void test_telemetria_push_elegibilidade() {
 int main(int argc, char **argv) {
   UNITY_BEGIN();
   // Sensores
-  RUN_TEST(test_ntc_100k_beta_3750);
+  RUN_TEST(test_ntc_10k_beta_3950);
   RUN_TEST(test_percentual_reservatorio);
   // Controle Térmico
   RUN_TEST(test_controle_termico_aquecimento_e_histerese);

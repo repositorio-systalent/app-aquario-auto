@@ -130,6 +130,15 @@ function carregarConfiguracoes() {
       }
       const refAqMax = document.getElementById('ref_aq_max_nivel');
       if (refAqMax) refAqMax.innerText = cfg.aq_dist_max_mm;
+      
+      // Integração Servidor Local & Identificação
+      const elDevId = document.getElementById('sys_device_id');
+      if (elDevId) {
+        elDevId.value = cfg.device_id || '';
+        document.getElementById('sys_device_nome').value = cfg.device_nome || '';
+        document.getElementById('sys_servidor_ativo').checked = Boolean(cfg.servidor_ativo);
+        document.getElementById('sys_servidor_url').value = cfg.servidor_url || '';
+      }
     });
 }
 
@@ -436,6 +445,36 @@ function salvarConfigTemp() {
   .finally(() => {
     pausarPolling = false;
   });
+}
+
+function salvarConfigServidor() {
+  const url = document.getElementById('sys_servidor_url').value.trim();
+  const ativo = document.getElementById('sys_servidor_ativo').checked;
+
+  if (ativo && !url.startsWith('http://') && !url.startsWith('https://')) {
+    alert('Informe uma URL válida começando com http:// (ex: http://192.168.15.20:5000).');
+    return;
+  }
+
+  mostrarLoading('Salvando integração com servidor...');
+  fetch('/api/config_servidor', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      device_nome: document.getElementById('sys_device_nome').value.trim(),
+      servidor_ativo: ativo,
+      servidor_url: url
+    })
+  })
+    .then(r => r.json())
+    .then(res => {
+      esconderLoading();
+      alert(res.mensagem || 'Configuração do servidor salva com sucesso!');
+    })
+    .catch(() => {
+      esconderLoading();
+      alert('Erro ao salvar configuração do servidor.');
+    });
 }
 
 window.onload = atualizarDashboard;

@@ -1,14 +1,21 @@
 #include "TelemetryClient.h"
+#include "views/WebViews.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 
 static bool ativo = false;
 static char baseUrl[96] = "";
+static char devIdCache[32] = "";
 
 void TelemetryClient::init(const SystemConfig &cfg) {
   ativo = cfg.servidor_ativo;
   strlcpy(baseUrl, cfg.servidor_url, sizeof(baseUrl));
+  if (cfg.device_id[0] != '\0') {
+    strlcpy(devIdCache, cfg.device_id, sizeof(devIdCache));
+  } else {
+    strlcpy(devIdCache, WebViews::gerarDeviceId().c_str(), sizeof(devIdCache));
+  }
 }
 
 void TelemetryClient::enviarTelemetria(const String &jsonStatus) {
@@ -31,7 +38,10 @@ void TelemetryClient::enviarTelemetria(const String &jsonStatus) {
 void TelemetryClient::enviarEventoLog(const char *tipo, const char *dataHora, const String &detalhe) {
   if (!ativo || baseUrl[0] == '\0' || WiFi.status() != WL_CONNECTED) return;
 
-  StaticJsonDocument<384> doc;
+  String idFinal = (devIdCache[0] != '\0') ? String(devIdCache) : WebViews::gerarDeviceId();
+
+  StaticJsonDocument<512> doc;
+  doc["device_id"] = idFinal;
   doc["tipo"] = tipo;
   doc["data_hora"] = dataHora;
   doc["detalhe"] = detalhe;

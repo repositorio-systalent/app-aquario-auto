@@ -1,5 +1,6 @@
 #include "TPAController.h"
 #include "logic/AquarioLogic.h"
+#include "network/TelemetryClient.h"
 
 TPAController::TPAController(SystemConfig &cfg, SensorModel &sens)
   : config(cfg), sensores(sens), estado(IDLE), tempoInicioEtapa(0), ultimoCheckMinuto(0) {}
@@ -216,8 +217,11 @@ void TPAController::recalcularProximaTPAAposCiclo() {
 void TPAController::finalizarCicloTPA(uint32_t tempoEnche, uint16_t nivelEncheMm, const char* motivoEnche) {
   if (reposicaoNivelEmAndamento) {
     reposicaoNivelEmAndamento = false;
-    logPrintf("[NIVEL] Reposicao de nivel concluida (%lu s totais) -> Nivel final: %u mm (%s)\n",
-              tempoEnche, nivelEncheMm, motivoEnche);
+    char msgNivel[160];
+    snprintf(msgNivel, sizeof(msgNivel), "Reposicao de nivel concluida (%lu s) -> Nivel final: %u mm (%s)",
+             tempoEnche, nivelEncheMm, motivoEnche);
+    logPrintf("[NIVEL] %s\n", msgNivel);
+    TelemetryClient::enviarEventoLog("NIVEL", sensores.getDataHoraAtual().c_str(), String(msgNivel));
     estado = IDLE;
     return;
   }

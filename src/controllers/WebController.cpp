@@ -1,5 +1,6 @@
 #include "controllers/WebController.h"
 #include "views/WebViews.h"
+#include "network/TelemetryClient.h"
 #include <LittleFS.h>
 #include <WiFi.h>
 
@@ -49,6 +50,7 @@ void WebController::init() {
   server.on("/api/config_nivel", HTTP_POST, [this]() { handleSaveConfigNivel(); });
   server.on("/api/config_wifi", HTTP_POST, [this]() { handleSaveConfigWiFi(); });
   server.on("/api/wifi_scan", HTTP_GET, [this]() { handleWifiScan(); });
+  server.on("/api/config_servidor", HTTP_POST, [this]() { handleSaveConfigServidor(); });
 
   server.on("/api/bomba", HTTP_GET, [this]() { handleBomba(); });
   server.on("/api/reset_boot", HTTP_POST, [this]() { handleResetBoot(); });
@@ -216,6 +218,7 @@ void WebController::handleSaveConfigNivel() {
 
   bool ok = StorageModel::saveConfig(config);
   if (ok) {
+    TelemetryClient::enviarEventoLog("NIVEL", sensores.getDataHoraAtual().c_str(), "Ajuste de nivel atualizado remotamente");
     logPrintf("[NIVEL-CFG] Salvo: Ativo=%d | Hora=%s | Tolerancia=%u mm\n",
               config.nivel_auto_ativo, config.nivel_hora_validacao, config.nivel_min_toleravel_mm);
     server.send(200, "application/json", WebViews::renderSuccessJson("Ajustes do nivel da agua salvos com sucesso!"));
@@ -297,6 +300,44 @@ void WebController::handleBomba() {
   }
 
   server.send(200, "application/json", WebViews::renderSuccessJson("OK"));
+}
+
+void WebController::handleSaveConfigServidor() {
+  logPrintln("[WEB] Recebido POST /api/config_servidor");
+
+  if (!server.hasArg("plain")) {
+    server.send(400, "application/json", WebViews::renderErrorJson("Payload vazio"));
+    return;
+  }
+
+  StaticJsonDocument<512> doc;
+  if (deserializeJson(doc, server.arg("plain"))) {
+    server.send(400, "application/json", WebViews::renderErrorJson("JSON invalido"));
+    return;
+  }
+
+  if (doc.containsKey("device_nome")) {
+    strlcpy(config.device_nome, doc["device_nome"] | "", sizeof(config.device_nome));
+  }
+  if (doc.containsKey("servidor_ativo")) {
+    config.servidor_ativo = doc["servidor_ativo"];
+  }
+  if (doc.containsKey("servidor_url")) {
+    strlcpy(config.servidor_url, doc["servidor_url"] | "", sizeof(config.servidor_url));
+  }
+
+  bool ok = StorageModel::saveConfig(config);
+  if (ok) {
+    TelemetryClient::init(config);
+    logPrintf("[NET-CFG] Servidor atualizado: Ativo=%d | URL=%s | Nome=%s\n",
+              config.servidor_ativo, config.servidor_url, config.device_nome);
+    if (config.servidor_ativo) {
+      TelemetryClient::enviarTelemetria(WebViews::renderStatusJson(sensores, config, tpa, tempCtrl));
+    }
+    server.send(200, "application/json", WebViews::renderSuccessJson("Integracao com servidor atualizada com sucesso!"));
+  } else {
+    server.send(500, "application/json", WebViews::renderErrorJson("Falha ao gravar configuracoes do servidor"));
+  }
 }
 
 void WebController::handleResetBoot() {

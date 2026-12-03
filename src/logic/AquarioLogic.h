@@ -72,9 +72,9 @@ inline float calcularPercentualReservatorio(uint16_t distAtualMm, uint16_t distC
 
 inline float calcularTemperaturaNTC(float resistenciaOhms) {
   if (resistenciaOhms <= 0.0f) return NAN;
-  const float R0 = 100000.0f;   // NTC 100k a 25°C
-  const float T0 = 298.15f;     // 25°C em Kelvin
-  const float BETA = 3750.0f;   // Beta calibrado do sensor
+  const float R0 = 10000.0f;   // NTC 10k a 25°C
+  const float T0 = 298.15f;    // 25°C em Kelvin
+  const float BETA = 3950.0f;  // Beta do sensor NTC 10K 3950
 
   float steinhart = log(resistenciaOhms / R0) / BETA;
   steinhart += 1.0f / T0;

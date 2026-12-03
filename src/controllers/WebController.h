@@ -26,6 +26,7 @@ private:
   void handleSaveConfigTPA();
   void handleSaveConfigTemp();
   void handleSaveConfigWiFi();
+  void handleSaveConfigServidor();
   void handleWifiScan();
 
 public:

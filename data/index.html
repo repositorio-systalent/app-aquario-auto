@@ -240,6 +240,27 @@
     <!-- TELA 4: REDE E SISTEMA -->
     <div id="tela-sistema" class="hidden">
       <div class="card">
+        <h2>Servidor Local &amp; Identificação (Multi-ESP)</h2>
+        <label>ID Único deste ESP32 (Hardware MAC):</label>
+        <input type="text" id="sys_device_id" readonly style="opacity:0.75; font-weight:bold;">
+
+        <label>Nome de Identificação do Aquário:</label>
+        <input type="text" id="sys_device_nome" placeholder="Ex: Aquário Nano Sala">
+
+        <label style="display:flex; align-items:center; gap:8px; margin:14px 0; cursor:pointer;">
+          <input type="checkbox" id="sys_servidor_ativo" style="width:18px; height:18px;">
+          <strong>Ativar envio de dados para o Servidor Local</strong>
+        </label>
+
+        <label>URL do Servidor Local (FastAPI):</label>
+        <input type="text" id="sys_servidor_url" placeholder="http://192.168.15.20:5000">
+
+        <button class="btn btn-primary" style="margin-top:12px;" onclick="salvarConfigServidor()">
+          💾 Salvar Integração com Servidor
+        </button>
+      </div>
+
+      <div class="card">
         <h2>Rede Wi-Fi</h2>
         <label>Nome da Rede (SSID):</label>
         <div class="input-row">

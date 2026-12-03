@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <WiFi.h>
 #include "config.h"
 #include "models/SensorModel.h"
 #include "controllers/TPAController.h"
@@ -9,8 +10,17 @@
 
 class WebViews {
 public:
+  static String gerarDeviceId() {
+    String mac = WiFi.macAddress();
+    mac.replace(":", "");
+    if (mac.length() >= 12) {
+      return "ESP32-" + mac.substring(6);
+    }
+    return "ESP32-PADRAO";
+  }
+
   static String renderStatusJson(SensorModel &sensores, const SystemConfig &config, TPAController &tpa, TempController &tempCtrl) {
-    StaticJsonDocument<768> doc;
+    StaticJsonDocument<896> doc;
 
     // Leitura única de cada sensor por ciclo HTTP para evitar contenção no barramento I2C
     uint16_t distAq = sensores.getDistanciaAquario();
@@ -25,6 +35,13 @@ public:
     }
 
     float volRes = (percRes / 100.0f) * config.res_volume_total_l;
+
+    String devId = (config.device_id[0] != '\0') ? String(config.device_id) : gerarDeviceId();
+    String devNome = (config.device_nome[0] != '\0') ? String(config.device_nome) : ("Aquario-" + devId.substring(6));
+
+    doc["device_id"] = devId;
+    doc["device_nome"] = devNome;
+    doc["ip_local"] = WiFi.localIP().toString();
 
     doc["temperatura"] = sensores.getTemperatura();
     doc["aquecedor_ligado"] = tempCtrl.isAquecedorLigado();
@@ -47,19 +64,20 @@ public:
       distAq, config.aq_dist_max_mm, MARGEM_SEGURANCA_TRANSBORDO_MM
     );
 
-    //String mac = WiFi.macAddress();
-    //mac.replace(":", "");
-    //doc["device_id"] = "ESP32-" + mac.substring(6);
-    //doc["device_nome"] = config.device_nome[0] != '\0' ? config.device_nome : ("Aquario-" + mac.substring(6));
-    //doc["ip_local"] = WiFi.localIP().toString();
-
     String jsonResponse;
     serializeJson(doc, jsonResponse);
     return jsonResponse;
   }
 
   static String renderConfigJson(const SystemConfig &config) {
-    StaticJsonDocument<1280> doc;
+    StaticJsonDocument<1536> doc;
+    String devId = (config.device_id[0] != '\0') ? String(config.device_id) : gerarDeviceId();
+
+    doc["device_id"] = devId;
+    doc["device_nome"] = config.device_nome;
+    doc["servidor_ativo"] = config.servidor_ativo;
+    doc["servidor_url"] = config.servidor_url;
+
     doc["tpa_periodicidade"] = config.tpa_periodicidade;
     doc["tpa_hora1"] = config.tpa_hora1;
     doc["tpa_hora2"] = config.tpa_hora2;
