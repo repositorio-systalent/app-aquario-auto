@@ -83,17 +83,17 @@ void setupOTA() {
 
 const char* obterMotivoReset(esp_reset_reason_t reason) {
   switch (reason) {
-    case ESP_RST_POWERON:   return "POWERON (Energia ligada/religada)";
-    case ESP_RST_EXT:       return "EXT (Pino EN/Reset externo)";
-    case ESP_RST_SW:        return "SW (Reinicio via software / ESP.restart)";
-    case ESP_RST_PANIC:     return "PANIC (Crash/Excecao no firmware)";
-    case ESP_RST_INT_WDT:   return "INT_WDT (Watchdog de interrupcao)";
-    case ESP_RST_TASK_WDT:  return "TASK_WDT (Travamento do loop > 20s)";
-    case ESP_RST_WDT:       return "WDT (Outro Watchdog de hardware)";
+    case ESP_RST_POWERON: return "POWERON (Energia ligada/religada)";
+    case ESP_RST_EXT: return "EXT (Pino EN/Reset externo)";
+    case ESP_RST_SW: return "SW (Reinicio via software / ESP.restart)";
+    case ESP_RST_PANIC: return "PANIC (Crash/Excecao no firmware)";
+    case ESP_RST_INT_WDT: return "INT_WDT (Watchdog de interrupcao)";
+    case ESP_RST_TASK_WDT: return "TASK_WDT (Travamento do loop > 20s)";
+    case ESP_RST_WDT: return "WDT (Outro Watchdog de hardware)";
     case ESP_RST_DEEPSLEEP: return "DEEPSLEEP (Saida de sono profundo)";
-    case ESP_RST_BROWNOUT:  return "BROWNOUT (Queda de tensao na alimentacao!)";
-    case ESP_RST_SDIO:      return "SDIO (Reset via SDIO)";
-    default:                return "DESCONHECIDO";
+    case ESP_RST_BROWNOUT: return "BROWNOUT (Queda de tensao na alimentacao!)";
+    case ESP_RST_SDIO: return "SDIO (Reset via SDIO)";
+    default: return "DESCONHECIDO";
   }
 }
 
@@ -111,12 +111,16 @@ void setup() {
   esp_task_wdt_add(NULL);
 
   LittleFS.begin(true);
-  StorageModel::initSD();
-  StorageModel::loadConfig(sysConfig);
+  bool sdOk = StorageModel::initSD();
+  bool cfgOk = StorageModel::loadConfig(sysConfig);
   StorageModel::incrementBootCounter(sysConfig);
   TelemetryClient::init(sysConfig);
 
-  sensores.initSensors();
+  bool sensoresOk = sensores.initSensors();
+  if (!sdOk || !cfgOk || !sensoresOk) {
+    pinMode(PIN_LED_VERMELHO, OUTPUT);
+    digitalWrite(PIN_LED_VERMELHO, HIGH);
+  }
 
   esp_reset_reason_t motivo = esp_reset_reason();
   if (motivo != ESP_RST_SW) {
@@ -152,6 +156,8 @@ void setup() {
     telnetServer.setNoDelay(true);
   } else {
     Serial.println("\n[WIFI] Modo Offline.");
+    pinMode(PIN_LED_VERMELHO, OUTPUT);
+    digitalWrite(PIN_LED_VERMELHO, HIGH);
   }
 
   web.init();
@@ -178,34 +184,30 @@ void loop() {
   tpa.update();
   tempCtrl.update(tpa.isEmAndamento());
 
-  // Tarefas de rede não críticas executadas SOMENTE fora de ciclos ativos de bombas
   if (!tpa.isEmAndamento()) {
     uint32_t agoraMs = millis();
 
-  // Reconexão ativa do Wi-Fi a cada 30 segundos (apenas fora de ciclos de bombas)
-  if (!tpa.isEmAndamento() && (uint32_t)(agoraMs - ultimoCheckWifiMs) >= 30000UL) {
-    ultimoCheckWifiMs = agoraMs;
-    if (WiFi.status() != WL_CONNECTED) {
-      logPrintln("[WIFI-RECOVERY] Conexao perdida. Tentando reconectar...");
-      WiFi.disconnect();
-      WiFi.reconnect();
+    if ((uint32_t)(agoraMs - ultimoCheckWifiMs) >= 30000UL) {
+      ultimoCheckWifiMs = agoraMs;
+      if (WiFi.status() != WL_CONNECTED) {
+        logPrintln("[WIFI-RECOVERY] Conexao perdida. Tentando reconectar...");
+        WiFi.disconnect();
+        WiFi.reconnect();
+      }
     }
-  }
 
-  // Push periódico de telemetria validado pela regra pura de AquarioLogic
-  if (AquarioLogic::deveEnviarTelemetria(
-        sysConfig.servidor_ativo,
-        WiFi.status() == WL_CONNECTED,
-        tpa.isEmAndamento(),
-        agoraMs,
-        ultimoPushTelemetriaMs,
-        60000UL)) {
-    ultimoPushTelemetriaMs = agoraMs;
-    String statusJson = WebViews::renderStatusJson(sensores, sysConfig, tpa, tempCtrl);
-    TelemetryClient::enviarTelemetria(statusJson);
-  }
-
-
-
+    if (AquarioLogic::deveEnviarTelemetria(
+          sysConfig.servidor_ativo,
+          WiFi.status() == WL_CONNECTED,
+          tpa.isEmAndamento(),
+          agoraMs,
+          ultimoPushTelemetriaMs,
+          60000UL)) {
+      ultimoPushTelemetriaMs = agoraMs;
+      esp_task_wdt_reset();
+      String statusJson = WebViews::renderStatusJson(sensores, sysConfig, tpa, tempCtrl);
+      TelemetryClient::enviarTelemetria(statusJson);
+      esp_task_wdt_reset();
+    }
   }
 }

@@ -8,6 +8,7 @@
 class StorageModel {
 public:
   static bool initSD();
+  static bool isSDDisponivel();
   static bool loadConfig(SystemConfig &config);
   static bool saveConfig(const SystemConfig &config);
   static void logTPA(const char* dataHora, uint32_t tempoDreno, const char* motivoDreno, uint32_t tempoEnche, const char* motivoEnche);

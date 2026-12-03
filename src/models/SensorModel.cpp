@@ -1,9 +1,9 @@
 #include "SensorModel.h"
 #include "logic/AquarioLogic.h"
+#include <esp_task_wdt.h>
 #include <math.h>
 
-//const float R_FIXO = 9800.0;  // Resistor fixo medido no multímetro
-const float R_FIXO = 10000.0;  // Resistor fixo medido no multímetro
+const float R_FIXO = 10000.0; // Resistor fixo medido no multímetro
 const float VCC_MV = 3280.0;  // Tensão real medida no pino 3.3V
 
 SensorModel::SensorModel() : rtc(Wire) {}
@@ -129,25 +129,23 @@ uint16_t SensorModel::lerSensorComFiltro(VL53L0X &sensor, uint8_t &contadorFalha
     return resultado;
   }
 
+  // Nenhuma amostra valida: NAO mascara com ultimaValida para evitar enchimento infinito!
   contadorFalhas++;
   if (contadorFalhas >= 3) {
-    logPrintf("[I2C-XSHUT] Falha no sensor %s (65535/timeout). Resetando via XSHUT...\n",
+    logPrintf("[I2C-XSHUT] Falha persistente no sensor %s. Reiniciando barramento I2C...\n",
               isAquario ? "AQUARIO" : "RESERVATORIO");
     contadorFalhas = 0;
+    esp_task_wdt_reset();
     Wire.end();
     delay(10);
     Wire.begin(21, 22);
     Wire.setTimeOut(50);
 
-    if (isAquario) {
-      configurarSensorAquario();
-    } else {
-      configurarSensorReservatorio();
-    }
-    return 8191;
+    configurarSensorAquario();
+    configurarSensorReservatorio();
   }
 
-  return (ultimaValida > 0) ? ultimaValida : 8191;
+  return 8191;
 }
 
 uint16_t SensorModel::getDistanciaAquario() {

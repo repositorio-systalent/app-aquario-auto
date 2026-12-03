@@ -5,11 +5,20 @@ static const char* CONFIG_FILE = "/config.json";
 static const char* LOG_FILE = "/tpa_history.csv";
 static bool sdDisponivel = false;
 
+bool StorageModel::isSDDisponivel() {
+  return sdDisponivel;
+}
+
 bool StorageModel::initSD() {
+  pinMode(PIN_LED_VERMELHO, OUTPUT);
   if (!SD.begin(PIN_SD_CS, SPI, 4000000)) {
-    logPrintln("[STORAGE] Aviso: Cartao SD nao montado. Usando Flash interna (LittleFS) como backup.");
-    sdDisponivel = false;
-    return false;
+    delay(100);
+    if (!SD.begin(PIN_SD_CS, SPI, 4000000)) {
+      logPrintln("[STORAGE] ERRO: Cartao SD nao montado! Acendendo LED Vermelho de alerta.");
+      digitalWrite(PIN_LED_VERMELHO, HIGH);
+      sdDisponivel = false;
+      return false;
+    }
   }
   sdDisponivel = true;
   logPrintln("[STORAGE] Cartao SD montado com sucesso (4MHz)");
@@ -18,18 +27,21 @@ bool StorageModel::initSD() {
 
 bool StorageModel::loadConfig(SystemConfig &config) {
   File f;
+  bool veioDoSD = false;
   if (sdDisponivel && SD.exists(CONFIG_FILE)) {
     f = SD.open(CONFIG_FILE, FILE_READ);
+    veioDoSD = true;
   } else if (LittleFS.exists(CONFIG_FILE)) {
     logPrintln("[STORAGE] Carregando configuracao da Flash interna (LittleFS)...");
     f = LittleFS.open(CONFIG_FILE, "r");
   }
 
   if (!f) {
+    digitalWrite(PIN_LED_VERMELHO, HIGH);
     strlcpy(config.wifi_ssid, "SEU_WIFI", sizeof(config.wifi_ssid));
     strlcpy(config.wifi_pass, "SUA_SENHA", sizeof(config.wifi_pass));
     config.servidor_ativo = false;
-    strlcpy(config.servidor_url, "http://192.168.15.10:5000", sizeof(config.servidor_url));
+    strlcpy(config.servidor_url, "http://192.168.15.20:5000", sizeof(config.servidor_url));
 
     config.tpa_periodicidade = 1;
     strlcpy(config.tpa_hora1, "09:00", sizeof(config.tpa_hora1));
@@ -37,16 +49,16 @@ bool StorageModel::loadConfig(SystemConfig &config) {
     config.proxima_tpa_epoch = 0;
     config.ultima_tpa_epoch = 0;
     config.vol_ultima_tpa = 0.0;
-    config.aq_dist_max_mm = 140;
-    config.aq_dist_min_mm = 185;
+    config.aq_dist_max_mm = 149;
+    config.aq_dist_min_mm = 175;
     config.res_dist_max_mm = 180;
     config.res_dist_min_mm = 680;
     config.res_volume_total_l = 20.0;
     config.res_percent_critico = 15.0;
-    config.tempo_max_drenagem_seg = 30;
+    config.tempo_max_drenagem_seg = 60;
     config.tempo_max_enchimento_seg = 150;
-    config.tempo_pausa_pos_dreno_seg = 5;
-    config.tempo_estabilizacao_seg = 3;
+    config.tempo_pausa_pos_dreno_seg = 120;
+    config.tempo_estabilizacao_seg = 10;
     config.tolerancia_estabilizacao_mm = 2;
 
     config.temp_controle_ativo = true;
@@ -56,8 +68,8 @@ bool StorageModel::loadConfig(SystemConfig &config) {
     config.temp_max_desliga = 26.2f;
 
     config.nivel_auto_ativo = true;
-    strlcpy(config.nivel_hora_validacao, "15:00", sizeof(config.nivel_hora_validacao));
-    config.nivel_min_toleravel_mm = 10;
+    strlcpy(config.nivel_hora_validacao, "18:00", sizeof(config.nivel_hora_validacao));
+    config.nivel_min_toleravel_mm = 2;
     config.ultima_validacao_nivel_epoch = 0;
 
     config.boot_counter = 0;
@@ -69,12 +81,18 @@ bool StorageModel::loadConfig(SystemConfig &config) {
   DeserializationError err = deserializeJson(doc, f);
   f.close();
 
-  if (err) return false;
+  if (err) {
+    digitalWrite(PIN_LED_VERMELHO, HIGH);
+    return false;
+  }
 
   strlcpy(config.wifi_ssid, doc["wifi_ssid"] | "SEU_WIFI", sizeof(config.wifi_ssid));
   strlcpy(config.wifi_pass, doc["wifi_pass"] | "SUA_SENHA", sizeof(config.wifi_pass));
+  if (doc.containsKey("device_nome")) {
+    strlcpy(config.device_nome, doc["device_nome"] | "", sizeof(config.device_nome));
+  }
   config.servidor_ativo = doc["servidor_ativo"] | false;
-  strlcpy(config.servidor_url, doc["servidor_url"] | "http://192.168.15.10:5000", sizeof(config.servidor_url));
+  strlcpy(config.servidor_url, doc["servidor_url"] | "http://192.168.15.20:5000", sizeof(config.servidor_url));
 
   config.tpa_periodicidade = doc["tpa_periodicidade"] | 1;
   strlcpy(config.tpa_hora1, doc["tpa_hora1"] | "09:00", sizeof(config.tpa_hora1));
@@ -82,16 +100,16 @@ bool StorageModel::loadConfig(SystemConfig &config) {
   config.proxima_tpa_epoch = doc["proxima_tpa_epoch"] | 0;
   config.ultima_tpa_epoch = doc["ultima_tpa_epoch"] | 0;
   config.vol_ultima_tpa = doc["vol_ultima_tpa"] | 0.0;
-  config.aq_dist_max_mm = doc["aq_dist_max_mm"] | 140;
-  config.aq_dist_min_mm = doc["aq_dist_min_mm"] | 185;
+  config.aq_dist_max_mm = doc["aq_dist_max_mm"] | 149;
+  config.aq_dist_min_mm = doc["aq_dist_min_mm"] | 175;
   config.res_dist_max_mm = doc["res_dist_max_mm"] | 180;
   config.res_dist_min_mm = doc["res_dist_min_mm"] | 680;
   config.res_volume_total_l = doc["res_volume_total_l"] | 20.0;
   config.res_percent_critico = doc["res_percent_critico"] | 15.0;
-  config.tempo_max_drenagem_seg = doc["tempo_max_drenagem_seg"] | 30;
+  config.tempo_max_drenagem_seg = doc["tempo_max_drenagem_seg"] | 60;
   config.tempo_max_enchimento_seg = doc["tempo_max_enchimento_seg"] | 150;
-  config.tempo_pausa_pos_dreno_seg = doc["tempo_pausa_pos_dreno_seg"] | 5;
-  config.tempo_estabilizacao_seg = doc["tempo_estabilizacao_seg"] | 3;
+  config.tempo_pausa_pos_dreno_seg = doc["tempo_pausa_pos_dreno_seg"] | 120;
+  config.tempo_estabilizacao_seg = doc["tempo_estabilizacao_seg"] | 10;
   config.tolerancia_estabilizacao_mm = doc["tolerancia_estabilizacao_mm"] | 2;
 
   config.temp_controle_ativo = doc["temp_controle_ativo"] | true;
@@ -101,12 +119,15 @@ bool StorageModel::loadConfig(SystemConfig &config) {
   config.temp_max_desliga = doc["temp_max_desliga"] | 26.2f;
 
   config.nivel_auto_ativo = doc["nivel_auto_ativo"] | true;
-  strlcpy(config.nivel_hora_validacao, doc["nivel_hora_validacao"] | "15:00", sizeof(config.nivel_hora_validacao));
-  config.nivel_min_toleravel_mm = doc["nivel_min_toleravel_mm"] | 10;
+  strlcpy(config.nivel_hora_validacao, doc["nivel_hora_validacao"] | "18:00", sizeof(config.nivel_hora_validacao));
+  config.nivel_min_toleravel_mm = doc["nivel_min_toleravel_mm"] | 2;
   config.ultima_validacao_nivel_epoch = doc["ultima_validacao_nivel_epoch"] | 0;
 
   config.boot_counter = doc["boot_counter"] | 0;
 
+  if (veioDoSD) {
+    saveConfig(config);
+  }
   return true;
 }
 
@@ -114,6 +135,7 @@ bool StorageModel::saveConfig(const SystemConfig &config) {
   DynamicJsonDocument doc(2048);
   doc["wifi_ssid"] = config.wifi_ssid;
   doc["wifi_pass"] = config.wifi_pass;
+  doc["device_nome"] = config.device_nome;
   doc["servidor_ativo"] = config.servidor_ativo;
   doc["servidor_url"] = config.servidor_url;
   doc["tpa_periodicidade"] = config.tpa_periodicidade;

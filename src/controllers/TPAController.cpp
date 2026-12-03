@@ -12,7 +12,6 @@ static uint32_t tempoTotalEnchimento = 0;
 static uint8_t falhasSensorDrenagem = 0;
 static uint8_t falhasSensorEnchimento = 0;
 
-// Realiza até 3 leituras do reservatório antes de declarar falha de sensor
 static uint16_t lerDistanciaReservatorioSegura(SensorModel &sensores) {
   uint16_t dist = 8191;
   for (int i = 0; i < 3; i++) {
@@ -38,7 +37,11 @@ void TPAController::init() {
   digitalWrite(PIN_RELE_RESERVA1, HIGH);
   digitalWrite(PIN_RELE_RESERVA2, HIGH);
 
-  digitalWrite(PIN_LED_VERMELHO, LOW);
+  if (!StorageModel::isSDDisponivel()) {
+    digitalWrite(PIN_LED_VERMELHO, HIGH);
+  } else {
+    digitalWrite(PIN_LED_VERMELHO, LOW);
+  }
   digitalWrite(PIN_LED_AMARELO, LOW);
   digitalWrite(PIN_LED_VERDE, LOW);
 
@@ -57,6 +60,13 @@ void TPAController::init() {
 }
 
 void TPAController::atualizarLedsReservatorio() {
+  if (!StorageModel::isSDDisponivel()) {
+    digitalWrite(PIN_LED_VERMELHO, HIGH);
+    digitalWrite(PIN_LED_AMARELO, LOW);
+    digitalWrite(PIN_LED_VERDE, LOW);
+    return;
+  }
+
   uint16_t distRes = sensores.getDistanciaReservatorio();
   if (distRes == 0 || distRes >= 8000) return;
 
@@ -119,8 +129,6 @@ void TPAController::dispararTPA() {
   estado = DRENANDO;
   digitalWrite(PIN_RELE_DRENAGEM, LOW);
 }
-
-
 
 void TPAController::dispararReposicaoNivel() {
   if (estado != IDLE) return;
@@ -286,12 +294,13 @@ void TPAController::update() {
       falhasSensorDrenagem++;
       if (falhasSensorDrenagem >= 2) {
         digitalWrite(PIN_RELE_DRENAGEM, HIGH);
-        logPrintf("[TPA-SEGURANCA] Falha no sensor do aquario (%u mm) durante drenagem! Abortando TPA.\n", distAq);
-        StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA abortada: Falha sensor aquario durante drenagem");
+        logPrintf("[TPA-SEGURANCA] Falha no sensor do aquario (%u mm) durante drenagem! Reagendando +15 min.\n", distAq);
+        StorageModel::logError(sensores.getDataHoraAtual().c_str(), "TPA adiada 15 min: falha sensor aquario durante drenagem");
         if (tpaManualEmAndamento) {
           tpaManualEmAndamento = false;
         } else {
-          recalcularProximaTPAAposCiclo();
+          config.proxima_tpa_epoch = sensores.getEpochAtual() + 900UL;
+          StorageModel::saveConfig(config);
         }
         estado = IDLE;
         return;
