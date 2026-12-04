@@ -140,7 +140,7 @@ function carregarConfiguracoes() {
 
 function salvarConfigTPA() {
   pausarPolling = true;
-  mostrarLoading('Gravando configurações no ESP32...');
+  mostrarLoading('Gravando configurações da TPA no ESP32...');
 
   const periodicidade = document.getElementById('rad_2x').checked ? 2 : 1;
   const dados = {
@@ -165,14 +165,22 @@ function salvarConfigTPA() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(dados)
   })
-    .then(r => r.json())
-    .then(() => {
-      mostrarLoading('Configurações salvas! Reiniciando ESP32 e recarregando página...');
-      setTimeout(() => { location.reload(); }, 4000);
+    .then(async r => {
+      const res = await r.json();
+      esconderLoading();
+      if (!r.ok || res.status === 'erro') {
+        alert('Erro ao salvar: ' + (res.mensagem || 'Falha na gravação'));
+      } else {
+        alert(res.mensagem || 'Configurações da TPA salvas com sucesso!');
+        carregarConfiguracoes();
+      }
     })
     .catch(() => {
-      mostrarLoading('Reiniciando ESP32 e reconectando...');
-      setTimeout(() => { location.reload(); }, 4000);
+      esconderLoading();
+      alert('Falha de comunicação com o ESP32 ao salvar TPA.');
+    })
+    .finally(() => {
+      pausarPolling = false;
     });
 }
 
@@ -207,6 +215,7 @@ function salvarConfigNivel() {
     .then(res => {
       esconderLoading();
       alert(res.mensagem || 'Ajustes do nível da água salvos com sucesso!');
+      carregarConfiguracoes();
     })
     .catch(() => {
       esconderLoading();
@@ -433,6 +442,7 @@ function salvarConfigTemp() {
     .then(res => {
       esconderLoading();
       alert(res.mensagem || 'Configurações de temperatura salvas e aplicadas!');
+      carregarConfiguracoes();
     })
     .catch(() => {
       esconderLoading();
@@ -466,6 +476,7 @@ function salvarConfigServidor() {
     .then(res => {
       esconderLoading();
       alert(res.mensagem || 'Configuração do servidor salva com sucesso!');
+      carregarConfiguracoes();
     })
     .catch(() => {
       esconderLoading();

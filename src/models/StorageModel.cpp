@@ -5,7 +5,6 @@
 
 static const char* CONFIG_FILE = "/config.json";
 static const char* CONFIG_BAK_FILE = "/config.bak";
-static const char* CONFIG_TMP_FILE = "/config.tmp";
 static const char* LOG_FILE = "/tpa_history.csv";
 static bool sdDisponivel = false;
 
@@ -185,98 +184,26 @@ bool StorageModel::loadConfig(SystemConfig &config) {
   return true;
 }
 
-static bool copiarArquivoLittleFS(const char* origem, const char* destino) {
-  if (!LittleFS.exists(origem)) return false;
-  File fOrig = LittleFS.open(origem, "r");
-  if (!fOrig || fOrig.size() < 20) {
-    if (fOrig) fOrig.close();
-    return false;
-  }
-  File fDest = LittleFS.open(destino, "w");
-  if (!fDest) {
-    fOrig.close();
-    return false;
-  }
-  uint8_t buf[256];
-  while (fOrig.available()) {
-    size_t lidos = fOrig.read(buf, sizeof(buf));
-    if (lidos > 0) fDest.write(buf, lidos);
-  }
-  fOrig.close();
-  fDest.close();
-  return true;
+static bool gravarStringEmFlash(const char* path, const String &conteudo) {
+  File f = LittleFS.open(path, "w");
+  if (!f) return false;
+  size_t escritos = f.print(conteudo);
+  f.flush();
+  f.close();
+  return (escritos == conteudo.length() && escritos >= 20);
 }
 
-static bool gravarJsonAtomicoFlash(const DynamicJsonDocument &doc) {
-  File fTmp = LittleFS.open(CONFIG_TMP_FILE, "w");
-  if (!fTmp) return false;
-  size_t escritos = serializeJson(doc, fTmp);
-  fTmp.close();
-  if (escritos < 20) {
-    LittleFS.remove(CONFIG_TMP_FILE);
-    return false;
-  }
-
-  if (LittleFS.exists(CONFIG_FILE)) {
-    copiarArquivoLittleFS(CONFIG_FILE, CONFIG_BAK_FILE);
-    LittleFS.remove(CONFIG_FILE);
-  }
-
-  if (LittleFS.rename(CONFIG_TMP_FILE, CONFIG_FILE)) {
-    return true;
-  }
-  bool copiado = copiarArquivoLittleFS(CONFIG_TMP_FILE, CONFIG_FILE);
-  LittleFS.remove(CONFIG_TMP_FILE);
-  return copiado;
-}
-
-static bool copiarArquivoSD(const char* origem, const char* destino) {
-  if (!sdDisponivel || !SD.exists(origem)) return false;
-  File fOrig = SD.open(origem, FILE_READ);
-  if (!fOrig || fOrig.size() < 20) {
-    if (fOrig) fOrig.close();
-    return false;
-  }
-  if (SD.exists(destino)) SD.remove(destino);
-  File fDest = SD.open(destino, FILE_WRITE);
-  if (!fDest) {
-    fOrig.close();
-    return false;
-  }
-  uint8_t buf[256];
-  while (fOrig.available()) {
-    size_t lidos = fOrig.read(buf, sizeof(buf));
-    if (lidos > 0) fDest.write(buf, lidos);
-  }
-  fOrig.close();
-  fDest.close();
-  return true;
-}
-
-static bool gravarJsonAtomicoSD(const DynamicJsonDocument &doc) {
+static bool gravarStringEmSD(const char* path, const String &conteudo) {
   if (!sdDisponivel) return false;
-  if (SD.exists(CONFIG_TMP_FILE)) SD.remove(CONFIG_TMP_FILE);
-
-  File fTmp = SD.open(CONFIG_TMP_FILE, FILE_WRITE);
-  if (!fTmp) return false;
-  size_t escritos = serializeJson(doc, fTmp);
-  fTmp.close();
-  if (escritos < 20) {
-    SD.remove(CONFIG_TMP_FILE);
-    return false;
+  if (SD.exists(path)) {
+    SD.remove(path);
   }
-
-  if (SD.exists(CONFIG_FILE)) {
-    copiarArquivoSD(CONFIG_FILE, CONFIG_BAK_FILE);
-    SD.remove(CONFIG_FILE);
-  }
-
-  if (SD.rename(CONFIG_TMP_FILE, CONFIG_FILE)) {
-    return true;
-  }
-  bool copiado = copiarArquivoSD(CONFIG_TMP_FILE, CONFIG_FILE);
-  SD.remove(CONFIG_TMP_FILE);
-  return copiado;
+  File f = SD.open(path, FILE_WRITE);
+  if (!f) return false;
+  size_t escritos = f.print(conteudo);
+  f.flush();
+  f.close();
+  return (escritos == conteudo.length() && escritos >= 20);
 }
 
 bool StorageModel::saveConfig(const SystemConfig &config) {
@@ -314,8 +241,18 @@ bool StorageModel::saveConfig(const SystemConfig &config) {
   doc["ultima_validacao_nivel_epoch"] = config.ultima_validacao_nivel_epoch;
   doc["boot_counter"] = config.boot_counter;
 
-  bool okFlash = gravarJsonAtomicoFlash(doc);
-  bool okSD = gravarJsonAtomicoSD(doc);
+  String jsonStr;
+  serializeJson(doc, jsonStr);
+  if (jsonStr.length() < 20) return false;
+
+  gravarStringEmFlash(CONFIG_BAK_FILE, jsonStr);
+  bool okFlash = gravarStringEmFlash(CONFIG_FILE, jsonStr);
+
+  bool okSD = false;
+  if (sdDisponivel) {
+    gravarStringEmSD(CONFIG_BAK_FILE, jsonStr);
+    okSD = gravarStringEmSD(CONFIG_FILE, jsonStr);
+  }
 
   logPrintf("[STORAGE] Config salva com backup (Flash: %s | SD: %s)\n", okFlash ? "OK" : "FALHA", okSD ? "OK" : "N/A");
   return (okFlash || okSD);

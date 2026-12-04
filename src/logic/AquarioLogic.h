@@ -141,14 +141,15 @@ inline MotivoFimEtapaTPA avaliarEtapaEnchimento(
     return TPA_FIM_ERRO_SENSOR;
   }
 
+  // Checa nível alvo PRIMEIRO para desligar bomba imediatamente ao atingir aqDistMaxMm
+  bool atingeNivel = (leituraAqValida && distAqMm <= aqDistMaxMm);
+  if (atingeNivel) return TPA_FIM_NIVEL_ATINGIDO;
+
   bool resEsvaziou = (leituraResValida && distResMm >= resDistMinMm);
   if (resEsvaziou) return TPA_FIM_RESERVATORIO_VAZIO;
 
   bool atingeTempo = (tempoMaxEnchimentoSeg > 0 && tempoTotalEnchimentoSeg >= tempoMaxEnchimentoSeg);
   if (atingeTempo) return TPA_FIM_TIMEOUT_SEGURANCA;
-
-  bool atingeNivel = (leituraAqValida && distAqMm <= aqDistMaxMm);
-  if (atingeNivel) return TPA_FIM_NIVEL_ATINGIDO;
 
   return TPA_CONTINUAR;
 }
