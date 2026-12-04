@@ -1,6 +1,7 @@
 #include "StorageModel.h"
 #include "logic/AquarioLogic.h"
 #include "network/TelemetryClient.h"
+#include <SPI.h>
 
 static const char* CONFIG_FILE = "/config.json";
 static const char* CONFIG_BAK_FILE = "/config.bak";
@@ -14,16 +15,22 @@ bool StorageModel::isSDDisponivel() {
 
 bool StorageModel::initSD() {
   pinMode(PIN_LED_VERMELHO, OUTPUT);
-  if (!SD.begin(PIN_SD_CS, SPI, 4000000)) {
+  pinMode(PIN_SD_CS, OUTPUT);
+  digitalWrite(PIN_SD_CS, HIGH);
+  delay(20);
+
+  SPI.begin(18, 19, 23, PIN_SD_CS);
+
+  if (!SD.begin(PIN_SD_CS, SPI, 1000000)) {
     delay(150);
-    if (!SD.begin(PIN_SD_CS, SPI, 4000000)) {
+    if (!SD.begin(PIN_SD_CS, SPI, 1000000)) {
       logPrintln("[STORAGE] ERRO: Cartao SD nao montado na inicializacao!");
       sdDisponivel = false;
       return false;
     }
   }
   sdDisponivel = true;
-  logPrintln("[STORAGE] Cartao SD montado com sucesso (4MHz)");
+  logPrintln("[STORAGE] Cartao SD montado com sucesso (1MHz SPI)");
   return true;
 }
 
@@ -210,13 +217,11 @@ static bool gravarJsonAtomicoFlash(const DynamicJsonDocument &doc) {
     return false;
   }
 
-  // Salva backup antes de sobrescrever o principal
   if (LittleFS.exists(CONFIG_FILE)) {
     copiarArquivoLittleFS(CONFIG_FILE, CONFIG_BAK_FILE);
     LittleFS.remove(CONFIG_FILE);
   }
 
-  // Tenta rename; se o driver VFS recusar, faz cópia direta
   if (LittleFS.rename(CONFIG_TMP_FILE, CONFIG_FILE)) {
     return true;
   }
@@ -261,13 +266,11 @@ static bool gravarJsonAtomicoSD(const DynamicJsonDocument &doc) {
     return false;
   }
 
-  // Backup seguro do arquivo anterior
   if (SD.exists(CONFIG_FILE)) {
     copiarArquivoSD(CONFIG_FILE, CONFIG_BAK_FILE);
     SD.remove(CONFIG_FILE);
   }
 
-  // Tenta rename; no ESP32 SD.rename frequentemente falha se caminho não tiver barra ou conforme versão do SdFat, então faz fallback com cópia direta
   if (SD.rename(CONFIG_TMP_FILE, CONFIG_FILE)) {
     return true;
   }
