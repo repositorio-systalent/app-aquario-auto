@@ -170,7 +170,6 @@ bool StorageModel::loadConfig(SystemConfig &config) {
 
   config.boot_counter = doc["boot_counter"] | 0;
 
-  // Se veio de backup ou do SD, ressincroniza os arquivos principais e backups
   if (fonte == AquarioLogic::CFG_FONTE_SD_BACKUP ||
       fonte == AquarioLogic::CFG_FONTE_FLASH_BACKUP ||
       (fonte == AquarioLogic::CFG_FONTE_SD_PRINCIPAL && strcmp(config.wifi_ssid, "SEU_WIFI") != 0)) {
@@ -179,18 +178,74 @@ bool StorageModel::loadConfig(SystemConfig &config) {
   return true;
 }
 
+static bool copiarArquivoLittleFS(const char* origem, const char* destino) {
+  if (!LittleFS.exists(origem)) return false;
+  File fOrig = LittleFS.open(origem, "r");
+  if (!fOrig || fOrig.size() < 20) {
+    if (fOrig) fOrig.close();
+    return false;
+  }
+  File fDest = LittleFS.open(destino, "w");
+  if (!fDest) {
+    fOrig.close();
+    return false;
+  }
+  uint8_t buf[256];
+  while (fOrig.available()) {
+    size_t lidos = fOrig.read(buf, sizeof(buf));
+    if (lidos > 0) fDest.write(buf, lidos);
+  }
+  fOrig.close();
+  fDest.close();
+  return true;
+}
+
 static bool gravarJsonAtomicoFlash(const DynamicJsonDocument &doc) {
   File fTmp = LittleFS.open(CONFIG_TMP_FILE, "w");
   if (!fTmp) return false;
   size_t escritos = serializeJson(doc, fTmp);
   fTmp.close();
-  if (escritos < 20) return false;
-
-  if (LittleFS.exists(CONFIG_FILE)) {
-    LittleFS.remove(CONFIG_BAK_FILE);
-    LittleFS.rename(CONFIG_FILE, CONFIG_BAK_FILE);
+  if (escritos < 20) {
+    LittleFS.remove(CONFIG_TMP_FILE);
+    return false;
   }
-  return LittleFS.rename(CONFIG_TMP_FILE, CONFIG_FILE);
+
+  // Salva backup antes de sobrescrever o principal
+  if (LittleFS.exists(CONFIG_FILE)) {
+    copiarArquivoLittleFS(CONFIG_FILE, CONFIG_BAK_FILE);
+    LittleFS.remove(CONFIG_FILE);
+  }
+
+  // Tenta rename; se o driver VFS recusar, faz cópia direta
+  if (LittleFS.rename(CONFIG_TMP_FILE, CONFIG_FILE)) {
+    return true;
+  }
+  bool copiado = copiarArquivoLittleFS(CONFIG_TMP_FILE, CONFIG_FILE);
+  LittleFS.remove(CONFIG_TMP_FILE);
+  return copiado;
+}
+
+static bool copiarArquivoSD(const char* origem, const char* destino) {
+  if (!sdDisponivel || !SD.exists(origem)) return false;
+  File fOrig = SD.open(origem, FILE_READ);
+  if (!fOrig || fOrig.size() < 20) {
+    if (fOrig) fOrig.close();
+    return false;
+  }
+  if (SD.exists(destino)) SD.remove(destino);
+  File fDest = SD.open(destino, FILE_WRITE);
+  if (!fDest) {
+    fOrig.close();
+    return false;
+  }
+  uint8_t buf[256];
+  while (fOrig.available()) {
+    size_t lidos = fOrig.read(buf, sizeof(buf));
+    if (lidos > 0) fDest.write(buf, lidos);
+  }
+  fOrig.close();
+  fDest.close();
+  return true;
 }
 
 static bool gravarJsonAtomicoSD(const DynamicJsonDocument &doc) {
@@ -201,13 +256,24 @@ static bool gravarJsonAtomicoSD(const DynamicJsonDocument &doc) {
   if (!fTmp) return false;
   size_t escritos = serializeJson(doc, fTmp);
   fTmp.close();
-  if (escritos < 20) return false;
-
-  if (SD.exists(CONFIG_FILE)) {
-    if (SD.exists(CONFIG_BAK_FILE)) SD.remove(CONFIG_BAK_FILE);
-    SD.rename(CONFIG_FILE, CONFIG_BAK_FILE);
+  if (escritos < 20) {
+    SD.remove(CONFIG_TMP_FILE);
+    return false;
   }
-  return SD.rename(CONFIG_TMP_FILE, CONFIG_FILE);
+
+  // Backup seguro do arquivo anterior
+  if (SD.exists(CONFIG_FILE)) {
+    copiarArquivoSD(CONFIG_FILE, CONFIG_BAK_FILE);
+    SD.remove(CONFIG_FILE);
+  }
+
+  // Tenta rename; no ESP32 SD.rename frequentemente falha se caminho não tiver barra ou conforme versão do SdFat, então faz fallback com cópia direta
+  if (SD.rename(CONFIG_TMP_FILE, CONFIG_FILE)) {
+    return true;
+  }
+  bool copiado = copiarArquivoSD(CONFIG_TMP_FILE, CONFIG_FILE);
+  SD.remove(CONFIG_TMP_FILE);
+  return copiado;
 }
 
 bool StorageModel::saveConfig(const SystemConfig &config) {
