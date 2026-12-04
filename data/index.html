@@ -240,6 +240,16 @@
     <!-- TELA 4: REDE E SISTEMA -->
     <div id="tela-sistema" class="hidden">
       <div class="card">
+        <h2>Diagnóstico &amp; Manutenção de Sensores I2C</h2>
+        <p style="font-size:0.9rem; opacity:0.85;">
+          Reinicia o barramento I2C e reendereça os sensores VL53L0X (Aquário <code>0x30</code> e Reservatório <code>0x31</code>) via pinos XSHUT sem desligar o equipamento.
+        </p>
+        <button class="btn btn-primary" onclick="reconfigurarSensoresI2C()">
+          🔄 Reconfigurar Sensores I2C
+        </button>
+      </div>
+
+      <div class="card">
         <h2>Servidor Local &amp; Identificação (Multi-ESP)</h2>
         <label>ID Único deste ESP32 (Hardware MAC):</label>
         <input type="text" id="sys_device_id" readonly style="opacity:0.75; font-weight:bold;">

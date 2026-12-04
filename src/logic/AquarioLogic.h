@@ -58,7 +58,7 @@ inline DecisaoTermica avaliarControleTermico(
 }
 
 // ============================================================================
-// 2. SENSORES (NTC 100k Beta 3750 & Reservatório VL53L0X)
+// 2. SENSORES (NTC 10k Beta 3950 & Reservatório VL53L0X)
 // ============================================================================
 inline float calcularPercentualReservatorio(uint16_t distAtualMm, uint16_t distCheioMm, uint16_t distVazioMm) {
   if (distVazioMm <= distCheioMm) return 0.0f;
@@ -99,7 +99,6 @@ enum AcaoInicioTPA {
   TPA_IGNORAR_OCUPADO
 };
 
-// Avalia se a TPA deve iniciar, adiar por 15 min (falha sensor reservatório) ou abortar (reservatório vazio)
 inline AcaoInicioTPA avaliarInicioTPA(bool jaEmAndamento, uint16_t distResMm, uint16_t resDistMinMm) {
   if (jaEmAndamento) return TPA_IGNORAR_OCUPADO;
   if (distResMm == 0 || distResMm >= 2000) return TPA_ADIAR_RETRY_SENSOR;
@@ -107,12 +106,10 @@ inline AcaoInicioTPA avaliarInicioTPA(bool jaEmAndamento, uint16_t distResMm, ui
   return TPA_INICIAR_OK;
 }
 
-// Valida se a TPA pode iniciar com base no estado atual e nível do reservatório
 inline bool podeIniciarTPA(bool jaEmAndamento, uint16_t distResMm, uint16_t resDistMinMm) {
   return avaliarInicioTPA(jaEmAndamento, distResMm, resDistMinMm) == TPA_INICIAR_OK;
 }
 
-// Avalia condição de parada da Etapa 1 (Drenagem)
 inline MotivoFimEtapaTPA avaliarEtapaDrenagem(
     uint16_t distAqMm,
     uint16_t aqDistMinMm,
@@ -128,8 +125,6 @@ inline MotivoFimEtapaTPA avaliarEtapaDrenagem(
   return TPA_CONTINUAR;
 }
 
-// Avalia condição de parada da Etapa 2 (Enchimento)
-// Prioridade de segurança: Falha de Sensor > Reservatório Vazio > Timeout > Nível Alvo
 inline MotivoFimEtapaTPA avaliarEtapaEnchimento(
     uint16_t distAqMm,
     uint16_t aqDistMaxMm,
@@ -158,7 +153,6 @@ inline MotivoFimEtapaTPA avaliarEtapaEnchimento(
   return TPA_CONTINUAR;
 }
 
-// Avalia após estabilização se precisa de pulso complementar de enchimento
 inline bool precisaPulsoComplementarTPA(
     uint16_t distAqEstabilizadaMm,
     uint16_t aqDistMaxMm,
@@ -167,7 +161,6 @@ inline bool precisaPulsoComplementarTPA(
   return distAqEstabilizadaMm > (aqDistMaxMm + toleranciaMm);
 }
 
-// Calcula o próximo horário de TPA em segundos (epoch) dado o epoch atual e horários configurados
 inline uint32_t calcularProximoEpochTPA(
     uint32_t epochAtual,
     int horaAtual,
@@ -254,6 +247,80 @@ inline bool deveEnviarTelemetria(
     uint32_t intervaloMs = 60000UL) {
   if (!servidorAtivo || !wifiConectado || operacaoEmAndamento) return false;
   return ((uint32_t)(agoraMs - ultimoEnvioMs) >= intervaloMs);
+}
+
+// ============================================================================
+// 6. SINALIZAÇÃO VISUAL DE DIAGNÓSTICO (LEDS) E THROTTLE DE LOG VL53L0X
+// ============================================================================
+
+struct EstadoLedsSistema {
+  bool vermelho;
+  bool amarelo;
+  bool verde;
+};
+
+inline EstadoLedsSistema avaliarLedsSistema(
+    bool sdOk,
+    bool sensoresOk,
+    bool wifiConectado,
+    bool fasePisca,
+    uint16_t distResMm,
+    uint16_t resDistMinMm,
+    float percRes,
+    float resPercentCritico) {
+
+  if (!sdOk || !sensoresOk) {
+    return {fasePisca, false, false};
+  }
+
+  if (!wifiConectado) {
+    return {false, fasePisca, false};
+  }
+
+  if (distResMm >= resDistMinMm) {
+    return {true, false, false};
+  }
+  if (percRes <= resPercentCritico) {
+    return {false, true, false};
+  }
+  return {false, false, true};
+}
+
+inline bool deveRegistrarErroSensorDiario(
+    uint8_t tentativasConsecutivas,
+    uint8_t limiteTentativas,
+    uint32_t epochAtual,
+    uint32_t ultimoDiaLogado) {
+  if (tentativasConsecutivas != limiteTentativas) return false;
+  uint32_t diaAtual = (epochAtual > 0) ? (epochAtual / 86400UL) : 1UL;
+  return diaAtual != ultimoDiaLogado;
+}
+
+// ============================================================================
+// 7. AUTOCURA DE CONFIGURAÇÃO (SELEÇÃO DE FONTE VÁLIDA PRINCIPAL / BACKUP)
+// ============================================================================
+
+enum FonteConfiguracao {
+  CFG_FONTE_NENHUMA = 0,
+  CFG_FONTE_SD_PRINCIPAL,
+  CFG_FONTE_SD_BACKUP,
+  CFG_FONTE_FLASH_PRINCIPAL,
+  CFG_FONTE_FLASH_BACKUP
+};
+
+inline FonteConfiguracao selecionarFonteConfiguracao(
+    bool sdDisponivel,
+    bool sdPrincipalValido,
+    bool sdBackupValido,
+    bool flashPrincipalValido,
+    bool flashBackupValido) {
+  if (sdDisponivel) {
+    if (sdPrincipalValido) return CFG_FONTE_SD_PRINCIPAL;
+    if (sdBackupValido) return CFG_FONTE_SD_BACKUP;
+  }
+  if (flashPrincipalValido) return CFG_FONTE_FLASH_PRINCIPAL;
+  if (flashBackupValido) return CFG_FONTE_FLASH_BACKUP;
+  return CFG_FONTE_NENHUMA;
 }
 
 } // namespace AquarioLogic

@@ -45,7 +45,6 @@ function toggleBomba(tipo) {
     }
   } else {
     if (!encheLigado) {
-      // Validação preventiva no frontend: 1 cm (10 mm) acima do nível máximo tolerável (menor distância ao sensor)
       const limiteCriticoMm = Math.max(0, cfgAqMaxMm - 10);
       if (ultimaDistAq !== null && ultimaDistAq > 0 && ultimaDistAq < 2000 && ultimaDistAq <= limiteCriticoMm) {
         alert(
@@ -114,14 +113,12 @@ function carregarConfiguracoes() {
       document.getElementById('cfg_estab_seg').value = cfg.tempo_estabilizacao_seg;
       document.getElementById('cfg_estab_tol').value = cfg.tolerancia_estabilizacao_mm;
 
-      // Controle Térmico
       document.getElementById('cfg_temp_ativo').checked = cfg.temp_controle_ativo;
       document.getElementById('cfg_temp_min_liga').value = cfg.temp_min_liga;
       document.getElementById('cfg_temp_min_desliga').value = cfg.temp_min_desliga;
       document.getElementById('cfg_temp_max_liga').value = cfg.temp_max_liga;
       document.getElementById('cfg_temp_max_desliga').value = cfg.temp_max_desliga;
 
-      // Ajustes do Nível da Água (Reposição por Evaporação)
       const elNivelAtivo = document.getElementById('cfg_nivel_ativo');
       if (elNivelAtivo) {
         elNivelAtivo.checked = cfg.nivel_auto_ativo;
@@ -130,8 +127,7 @@ function carregarConfiguracoes() {
       }
       const refAqMax = document.getElementById('ref_aq_max_nivel');
       if (refAqMax) refAqMax.innerText = cfg.aq_dist_max_mm;
-      
-      // Integração Servidor Local & Identificação
+
       const elDevId = document.getElementById('sys_device_id');
       if (elDevId) {
         elDevId.value = cfg.device_id || '';
@@ -169,15 +165,15 @@ function salvarConfigTPA() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(dados)
   })
-  .then(r => r.json())
-  .then(() => {
-    mostrarLoading('Configurações salvas! Reiniciando ESP32 e recarregando página...');
-    setTimeout(() => { location.reload(); }, 4000);
-  })
-  .catch(() => {
-    mostrarLoading('Reiniciando ESP32 e reconectando...');
-    setTimeout(() => { location.reload(); }, 4000);
-  });
+    .then(r => r.json())
+    .then(() => {
+      mostrarLoading('Configurações salvas! Reiniciando ESP32 e recarregando página...');
+      setTimeout(() => { location.reload(); }, 4000);
+    })
+    .catch(() => {
+      mostrarLoading('Reiniciando ESP32 e reconectando...');
+      setTimeout(() => { location.reload(); }, 4000);
+    });
 }
 
 function salvarConfigNivel() {
@@ -207,18 +203,18 @@ function salvarConfigNivel() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(dadosNivel)
   })
-  .then(r => r.json())
-  .then(res => {
-    esconderLoading();
-    alert(res.mensagem || 'Ajustes do nível da água salvos com sucesso!');
-  })
-  .catch(() => {
-    esconderLoading();
-    alert('Erro ao salvar ajustes do nível da água.');
-  })
-  .finally(() => {
-    pausarPolling = false;
-  });
+    .then(r => r.json())
+    .then(res => {
+      esconderLoading();
+      alert(res.mensagem || 'Ajustes do nível da água salvos com sucesso!');
+    })
+    .catch(() => {
+      esconderLoading();
+      alert('Erro ao salvar ajustes do nível da água.');
+    })
+    .finally(() => {
+      pausarPolling = false;
+    });
 }
 
 function salvarConfigWiFi() {
@@ -234,14 +230,14 @@ function salvarConfigWiFi() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(dados)
   })
-  .then(r => r.json())
-  .then(() => {
-    mostrarLoading('Configurações salvas! Reiniciando ESP32 e recarregando página...');
-    setTimeout(() => { location.reload(); }, 5000);
-  }).catch(() => {
-    mostrarLoading('Reiniciando ESP32 e reconectando...');
-    setTimeout(() => { location.reload(); }, 5000);
-  });
+    .then(r => r.json())
+    .then(() => {
+      mostrarLoading('Configurações salvas! Reiniciando ESP32 e recarregando página...');
+      setTimeout(() => { location.reload(); }, 5000);
+    }).catch(() => {
+      mostrarLoading('Reiniciando ESP32 e reconectando...');
+      setTimeout(() => { location.reload(); }, 5000);
+    });
 }
 
 function abrirModalWifi() {
@@ -433,18 +429,18 @@ function salvarConfigTemp() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(dadosTemp)
   })
-  .then(r => r.json())
-  .then(res => {
-    esconderLoading();
-    alert(res.mensagem || 'Configurações de temperatura salvas e aplicadas!');
-  })
-  .catch(() => {
-    esconderLoading();
-    alert('Erro ao salvar configurações de temperatura.');
-  })
-  .finally(() => {
-    pausarPolling = false;
-  });
+    .then(r => r.json())
+    .then(res => {
+      esconderLoading();
+      alert(res.mensagem || 'Configurações de temperatura salvas e aplicadas!');
+    })
+    .catch(() => {
+      esconderLoading();
+      alert('Erro ao salvar configurações de temperatura.');
+    })
+    .finally(() => {
+      pausarPolling = false;
+    });
 }
 
 function salvarConfigServidor() {
@@ -474,6 +470,25 @@ function salvarConfigServidor() {
     .catch(() => {
       esconderLoading();
       alert('Erro ao salvar configuração do servidor.');
+    });
+}
+
+function reconfigurarSensoresI2C() {
+  pausarPolling = true;
+  mostrarLoading('Reiniciando barramento I2C e reendereçando sensores...');
+  fetch('/api/sensores/reconfigurar', { method: 'POST' })
+    .then(r => r.json())
+    .then(res => {
+      esconderLoading();
+      alert(res.mensagem || 'Sensores I2C reconfigurados!');
+      atualizarDashboard();
+    })
+    .catch(() => {
+      esconderLoading();
+      alert('Erro ao comunicar com o ESP32 para reconfigurar sensores.');
+    })
+    .finally(() => {
+      pausarPolling = false;
     });
 }
 

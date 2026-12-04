@@ -51,6 +51,7 @@ void WebController::init() {
   server.on("/api/config_wifi", HTTP_POST, [this]() { handleSaveConfigWiFi(); });
   server.on("/api/wifi_scan", HTTP_GET, [this]() { handleWifiScan(); });
   server.on("/api/config_servidor", HTTP_POST, [this]() { handleSaveConfigServidor(); });
+  server.on("/api/sensores/reconfigurar", HTTP_POST, [this]() { handleReconfigurarSensores(); });
 
   server.on("/api/bomba", HTTP_GET, [this]() { handleBomba(); });
   server.on("/api/reset_boot", HTTP_POST, [this]() { handleResetBoot(); });
@@ -116,6 +117,32 @@ void WebController::handleClient() {
 
 void WebController::handleStatus() {
   server.send(200, "application/json", WebViews::renderStatusJson(sensores, config, tpa, tempCtrl));
+}
+
+void WebController::handleReconfigurarSensores() {
+  if (tpa.isEmAndamento()) {
+    server.send(400, "application/json", WebViews::renderErrorJson("Nao e possivel reconfigurar sensores durante TPA/Reposicao"));
+    return;
+  }
+
+  DiagnosticoI2C diag = sensores.reconfigurarSensoresI2C();
+  StaticJsonDocument<384> doc;
+  doc["status"] = (diag.sensorAquarioOk && diag.sensorReservatorioOk) ? "ok" : "alerta";
+  doc["aquario_ok"] = diag.sensorAquarioOk;
+  doc["reservatorio_ok"] = diag.sensorReservatorioOk;
+  doc["dist_aquario"] = diag.distAquarioMm;
+  doc["dist_reservatorio"] = diag.distReservatorioMm;
+
+  char msg[180];
+  snprintf(msg, sizeof(msg),
+           "Sensores I2C reconfigurados! Aquario (0x30): %s (%u mm) | Reservatorio (0x31): %s (%u mm)",
+           diag.sensorAquarioOk ? "OK" : "FALHA", diag.distAquarioMm,
+           diag.sensorReservatorioOk ? "OK" : "FALHA", diag.distReservatorioMm);
+  doc["mensagem"] = msg;
+
+  String out;
+  serializeJson(doc, out);
+  server.send(200, "application/json", out);
 }
 
 void WebController::handleSaveConfigTPA() {
@@ -214,7 +241,7 @@ void WebController::handleSaveConfigNivel() {
   }
   strlcpy(config.nivel_hora_validacao, doc["nivel_hora_validacao"] | config.nivel_hora_validacao, sizeof(config.nivel_hora_validacao));
   config.nivel_min_toleravel_mm = doc["nivel_min_toleravel_mm"] | config.nivel_min_toleravel_mm;
-  config.ultima_validacao_nivel_epoch = 0; // Libera validação no novo horário configurado
+  config.ultima_validacao_nivel_epoch = 0;
 
   bool ok = StorageModel::saveConfig(config);
   if (ok) {

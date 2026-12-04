@@ -1,7 +1,10 @@
 #include "StorageModel.h"
+#include "logic/AquarioLogic.h"
 #include "network/TelemetryClient.h"
 
 static const char* CONFIG_FILE = "/config.json";
+static const char* CONFIG_BAK_FILE = "/config.bak";
+static const char* CONFIG_TMP_FILE = "/config.tmp";
 static const char* LOG_FILE = "/tpa_history.csv";
 static bool sdDisponivel = false;
 
@@ -12,10 +15,9 @@ bool StorageModel::isSDDisponivel() {
 bool StorageModel::initSD() {
   pinMode(PIN_LED_VERMELHO, OUTPUT);
   if (!SD.begin(PIN_SD_CS, SPI, 4000000)) {
-    delay(100);
+    delay(150);
     if (!SD.begin(PIN_SD_CS, SPI, 4000000)) {
-      logPrintln("[STORAGE] ERRO: Cartao SD nao montado! Acendendo LED Vermelho de alerta.");
-      digitalWrite(PIN_LED_VERMELHO, HIGH);
+      logPrintln("[STORAGE] ERRO: Cartao SD nao montado na inicializacao!");
       sdDisponivel = false;
       return false;
     }
@@ -25,19 +27,63 @@ bool StorageModel::initSD() {
   return true;
 }
 
+static bool validarArquivoJsonSD(const char* path) {
+  if (!sdDisponivel || !SD.exists(path)) return false;
+  File f = SD.open(path, FILE_READ);
+  if (!f || f.size() < 20) {
+    if (f) f.close();
+    return false;
+  }
+  DynamicJsonDocument doc(2048);
+  DeserializationError err = deserializeJson(doc, f);
+  f.close();
+  return (!err && doc.containsKey("wifi_ssid"));
+}
+
+static bool validarArquivoJsonFlash(const char* path) {
+  if (!LittleFS.exists(path)) return false;
+  File f = LittleFS.open(path, "r");
+  if (!f || f.size() < 20) {
+    if (f) f.close();
+    return false;
+  }
+  DynamicJsonDocument doc(2048);
+  DeserializationError err = deserializeJson(doc, f);
+  f.close();
+  return (!err && doc.containsKey("wifi_ssid"));
+}
+
 bool StorageModel::loadConfig(SystemConfig &config) {
+  AquarioLogic::FonteConfiguracao fonte = AquarioLogic::selecionarFonteConfiguracao(
+    sdDisponivel,
+    validarArquivoJsonSD(CONFIG_FILE),
+    validarArquivoJsonSD(CONFIG_BAK_FILE),
+    validarArquivoJsonFlash(CONFIG_FILE),
+    validarArquivoJsonFlash(CONFIG_BAK_FILE)
+  );
+
   File f;
-  bool veioDoSD = false;
-  if (sdDisponivel && SD.exists(CONFIG_FILE)) {
-    f = SD.open(CONFIG_FILE, FILE_READ);
-    veioDoSD = true;
-  } else if (LittleFS.exists(CONFIG_FILE)) {
-    logPrintln("[STORAGE] Carregando configuracao da Flash interna (LittleFS)...");
-    f = LittleFS.open(CONFIG_FILE, "r");
+  switch (fonte) {
+    case AquarioLogic::CFG_FONTE_SD_PRINCIPAL:
+      f = SD.open(CONFIG_FILE, FILE_READ);
+      break;
+    case AquarioLogic::CFG_FONTE_SD_BACKUP:
+      logPrintln("[STORAGE-AUTOCURA] Restaurando config.json a partir do backup do SD (/config.bak)...");
+      f = SD.open(CONFIG_BAK_FILE, FILE_READ);
+      break;
+    case AquarioLogic::CFG_FONTE_FLASH_PRINCIPAL:
+      logPrintln("[STORAGE] Carregando configuracao da Flash interna (LittleFS)...");
+      f = LittleFS.open(CONFIG_FILE, "r");
+      break;
+    case AquarioLogic::CFG_FONTE_FLASH_BACKUP:
+      logPrintln("[STORAGE-AUTOCURA] Restaurando config.json a partir do backup da Flash (/config.bak)...");
+      f = LittleFS.open(CONFIG_BAK_FILE, "r");
+      break;
+    default:
+      break;
   }
 
   if (!f) {
-    digitalWrite(PIN_LED_VERMELHO, HIGH);
     strlcpy(config.wifi_ssid, "SEU_WIFI", sizeof(config.wifi_ssid));
     strlcpy(config.wifi_pass, "SUA_SENHA", sizeof(config.wifi_pass));
     config.servidor_ativo = false;
@@ -74,7 +120,7 @@ bool StorageModel::loadConfig(SystemConfig &config) {
 
     config.boot_counter = 0;
     saveConfig(config);
-    return true;
+    return false;
   }
 
   DynamicJsonDocument doc(2048);
@@ -82,7 +128,6 @@ bool StorageModel::loadConfig(SystemConfig &config) {
   f.close();
 
   if (err) {
-    digitalWrite(PIN_LED_VERMELHO, HIGH);
     return false;
   }
 
@@ -125,10 +170,44 @@ bool StorageModel::loadConfig(SystemConfig &config) {
 
   config.boot_counter = doc["boot_counter"] | 0;
 
-  if (veioDoSD) {
+  // Se veio de backup ou do SD, ressincroniza os arquivos principais e backups
+  if (fonte == AquarioLogic::CFG_FONTE_SD_BACKUP ||
+      fonte == AquarioLogic::CFG_FONTE_FLASH_BACKUP ||
+      (fonte == AquarioLogic::CFG_FONTE_SD_PRINCIPAL && strcmp(config.wifi_ssid, "SEU_WIFI") != 0)) {
     saveConfig(config);
   }
   return true;
+}
+
+static bool gravarJsonAtomicoFlash(const DynamicJsonDocument &doc) {
+  File fTmp = LittleFS.open(CONFIG_TMP_FILE, "w");
+  if (!fTmp) return false;
+  size_t escritos = serializeJson(doc, fTmp);
+  fTmp.close();
+  if (escritos < 20) return false;
+
+  if (LittleFS.exists(CONFIG_FILE)) {
+    LittleFS.remove(CONFIG_BAK_FILE);
+    LittleFS.rename(CONFIG_FILE, CONFIG_BAK_FILE);
+  }
+  return LittleFS.rename(CONFIG_TMP_FILE, CONFIG_FILE);
+}
+
+static bool gravarJsonAtomicoSD(const DynamicJsonDocument &doc) {
+  if (!sdDisponivel) return false;
+  if (SD.exists(CONFIG_TMP_FILE)) SD.remove(CONFIG_TMP_FILE);
+
+  File fTmp = SD.open(CONFIG_TMP_FILE, FILE_WRITE);
+  if (!fTmp) return false;
+  size_t escritos = serializeJson(doc, fTmp);
+  fTmp.close();
+  if (escritos < 20) return false;
+
+  if (SD.exists(CONFIG_FILE)) {
+    if (SD.exists(CONFIG_BAK_FILE)) SD.remove(CONFIG_BAK_FILE);
+    SD.rename(CONFIG_FILE, CONFIG_BAK_FILE);
+  }
+  return SD.rename(CONFIG_TMP_FILE, CONFIG_FILE);
 }
 
 bool StorageModel::saveConfig(const SystemConfig &config) {
@@ -166,25 +245,10 @@ bool StorageModel::saveConfig(const SystemConfig &config) {
   doc["ultima_validacao_nivel_epoch"] = config.ultima_validacao_nivel_epoch;
   doc["boot_counter"] = config.boot_counter;
 
-  bool okFlash = false;
-  File fFlash = LittleFS.open(CONFIG_FILE, "w");
-  if (fFlash) {
-    serializeJson(doc, fFlash);
-    fFlash.close();
-    okFlash = true;
-  }
+  bool okFlash = gravarJsonAtomicoFlash(doc);
+  bool okSD = gravarJsonAtomicoSD(doc);
 
-  bool okSD = false;
-  if (sdDisponivel) {
-    File fSD = SD.open(CONFIG_FILE, FILE_WRITE);
-    if (fSD) {
-      serializeJson(doc, fSD);
-      fSD.close();
-      okSD = true;
-    }
-  }
-
-  logPrintf("[STORAGE] Config salva (Flash: %s | SD: %s)\n", okFlash ? "OK" : "FALHA", okSD ? "OK" : "N/A");
+  logPrintf("[STORAGE] Config salva com backup (Flash: %s | SD: %s)\n", okFlash ? "OK" : "FALHA", okSD ? "OK" : "N/A");
   return (okFlash || okSD);
 }
 

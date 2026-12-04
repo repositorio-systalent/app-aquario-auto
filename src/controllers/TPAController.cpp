@@ -1,6 +1,7 @@
 #include "TPAController.h"
 #include "logic/AquarioLogic.h"
 #include "network/TelemetryClient.h"
+#include <WiFi.h>
 
 TPAController::TPAController(SystemConfig &cfg, SensorModel &sens)
   : config(cfg), sensores(sens), estado(IDLE), tempoInicioEtapa(0), ultimoCheckMinuto(0) {}
@@ -37,11 +38,7 @@ void TPAController::init() {
   digitalWrite(PIN_RELE_RESERVA1, HIGH);
   digitalWrite(PIN_RELE_RESERVA2, HIGH);
 
-  if (!StorageModel::isSDDisponivel()) {
-    digitalWrite(PIN_LED_VERMELHO, HIGH);
-  } else {
-    digitalWrite(PIN_LED_VERMELHO, LOW);
-  }
+  digitalWrite(PIN_LED_VERMELHO, LOW);
   digitalWrite(PIN_LED_AMARELO, LOW);
   digitalWrite(PIN_LED_VERDE, LOW);
 
@@ -60,31 +57,38 @@ void TPAController::init() {
 }
 
 void TPAController::atualizarLedsReservatorio() {
-  if (!StorageModel::isSDDisponivel()) {
-    digitalWrite(PIN_LED_VERMELHO, HIGH);
-    digitalWrite(PIN_LED_AMARELO, LOW);
-    digitalWrite(PIN_LED_VERDE, LOW);
-    return;
+  bool fasePisca = ((millis() / 400UL) % 2) == 0;
+  bool sdOk = StorageModel::isSDDisponivel();
+  bool sensoresOk = sensores.isSensoresDistanciaOk();
+  bool wifiOk = (WiFi.status() == WL_CONNECTED);
+
+  uint16_t distRes = 0;
+  float percRes = 100.0f;
+
+  // Só consulta os sensores na rotina de LED se SD, sensores e Wi-Fi estiverem OK
+  if (sdOk && sensoresOk && wifiOk) {
+    distRes = sensores.getDistanciaReservatorio();
+    if (distRes == 0 || distRes >= 8000) {
+      // Sensor falhou momentaneamente (ainda tentando chegar nas 10 reinicializações)
+      return;
+    }
+    percRes = sensores.getPercentualReservatorio(config);
   }
 
-  uint16_t distRes = sensores.getDistanciaReservatorio();
-  if (distRes == 0 || distRes >= 8000) return;
+  AquarioLogic::EstadoLedsSistema leds = AquarioLogic::avaliarLedsSistema(
+    sdOk,
+    sensoresOk,
+    wifiOk,
+    fasePisca,
+    distRes,
+    config.res_dist_min_mm,
+    percRes,
+    config.res_percent_critico
+  );
 
-  float percRes = sensores.getPercentualReservatorio(config);
-
-  if (distRes >= config.res_dist_min_mm) {
-    digitalWrite(PIN_LED_VERMELHO, HIGH);
-    digitalWrite(PIN_LED_AMARELO, LOW);
-    digitalWrite(PIN_LED_VERDE, LOW);
-  } else if (percRes <= config.res_percent_critico) {
-    digitalWrite(PIN_LED_VERMELHO, LOW);
-    digitalWrite(PIN_LED_AMARELO, HIGH);
-    digitalWrite(PIN_LED_VERDE, LOW);
-  } else {
-    digitalWrite(PIN_LED_VERMELHO, LOW);
-    digitalWrite(PIN_LED_AMARELO, LOW);
-    digitalWrite(PIN_LED_VERDE, HIGH);
-  }
+  digitalWrite(PIN_LED_VERMELHO, leds.vermelho ? HIGH : LOW);
+  digitalWrite(PIN_LED_AMARELO, leds.amarelo ? HIGH : LOW);
+  digitalWrite(PIN_LED_VERDE, leds.verde ? HIGH : LOW);
 }
 
 void TPAController::iniciarEnchimentoComEstabilizacao(bool modoReposicao) {

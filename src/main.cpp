@@ -26,6 +26,7 @@ WiFiClient telnetClient;
 
 static uint32_t ultimoCheckWifiMs = 0;
 static uint32_t ultimoPushTelemetriaMs = 0;
+static bool wifiEstavaConectado = false;
 
 void logPrint(const String &msg) {
   Serial.print(msg);
@@ -116,10 +117,14 @@ void setup() {
   StorageModel::incrementBootCounter(sysConfig);
   TelemetryClient::init(sysConfig);
 
-  bool sensoresOk = sensores.initSensors();
-  if (!sdOk || !cfgOk || !sensoresOk) {
-    pinMode(PIN_LED_VERMELHO, OUTPUT);
-    digitalWrite(PIN_LED_VERMELHO, HIGH);
+  // Inicializa sensores I2C e RTC antes de gravar logs de boot para ter timestamp válido
+  sensores.initSensors();
+
+  if (!sdOk) {
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Falha na inicializacao do Cartao SD no boot");
+  }
+  if (!cfgOk) {
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Falha ao ler config.json no boot (usando padroes)");
   }
 
   esp_reset_reason_t motivo = esp_reset_reason();
@@ -149,15 +154,16 @@ void setup() {
   }
 
   if (WiFi.status() == WL_CONNECTED) {
+    wifiEstavaConectado = true;
     Serial.println("\n[WIFI] Conectado! IP: " + WiFi.localIP().toString());
     sensores.sincronizarNTPeAtualizarRTC();
     setupOTA();
     telnetServer.begin();
     telnetServer.setNoDelay(true);
   } else {
+    wifiEstavaConectado = false;
     Serial.println("\n[WIFI] Modo Offline.");
-    pinMode(PIN_LED_VERMELHO, OUTPUT);
-    digitalWrite(PIN_LED_VERMELHO, HIGH);
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Falha na conexao Wi-Fi durante inicializacao");
   }
 
   web.init();
@@ -189,10 +195,17 @@ void loop() {
 
     if ((uint32_t)(agoraMs - ultimoCheckWifiMs) >= 30000UL) {
       ultimoCheckWifiMs = agoraMs;
-      if (WiFi.status() != WL_CONNECTED) {
+      bool conectadoAgora = (WiFi.status() == WL_CONNECTED);
+      if (!conectadoAgora) {
+        if (wifiEstavaConectado) {
+          wifiEstavaConectado = false;
+          StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Conexao Wi-Fi perdida em operacao");
+        }
         logPrintln("[WIFI-RECOVERY] Conexao perdida. Tentando reconectar...");
         WiFi.disconnect();
         WiFi.reconnect();
+      } else {
+        wifiEstavaConectado = true;
       }
     }
 

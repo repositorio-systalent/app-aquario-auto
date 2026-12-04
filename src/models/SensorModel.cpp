@@ -1,5 +1,6 @@
 #include "SensorModel.h"
 #include "logic/AquarioLogic.h"
+#include "models/StorageModel.h"
 #include <esp_task_wdt.h>
 #include <math.h>
 
@@ -10,11 +11,11 @@ SensorModel::SensorModel() : rtc(Wire) {}
 
 bool SensorModel::configurarSensorAquario() {
   digitalWrite(PIN_XSHUT_AQUARIO, LOW);
-  delay(10);
+  delay(15);
   digitalWrite(PIN_XSHUT_AQUARIO, HIGH);
-  delay(10);
+  delay(15);
 
-  sensorAq.setTimeout(50);
+  sensorAq.setTimeout(60);
   if (sensorAq.init()) {
     sensorAq.setAddress(ADDR_VL53_AQUARIO);
     sensorAq.setMeasurementTimingBudget(100000);
@@ -27,11 +28,11 @@ bool SensorModel::configurarSensorAquario() {
 
 bool SensorModel::configurarSensorReservatorio() {
   digitalWrite(PIN_XSHUT_RESERV, LOW);
-  delay(10);
+  delay(15);
   digitalWrite(PIN_XSHUT_RESERV, HIGH);
-  delay(10);
+  delay(15);
 
-  sensorRes.setTimeout(50);
+  sensorRes.setTimeout(60);
   if (sensorRes.init()) {
     sensorRes.setAddress(ADDR_VL53_RESERV);
     sensorRes.setMeasurementTimingBudget(100000);
@@ -44,20 +45,85 @@ bool SensorModel::configurarSensorReservatorio() {
 
 bool SensorModel::initSensors() {
   Wire.begin(21, 22);
-  Wire.setTimeOut(50);
+  Wire.setTimeOut(60);
 
   pinMode(PIN_XSHUT_AQUARIO, OUTPUT);
   pinMode(PIN_XSHUT_RESERV, OUTPUT);
 
   digitalWrite(PIN_XSHUT_AQUARIO, LOW);
   digitalWrite(PIN_XSHUT_RESERV, LOW);
-  delay(20);
+  delay(25);
 
   bool okAq = configurarSensorAquario();
   bool okRes = configurarSensorReservatorio();
 
   rtc.Begin();
+
+  if (!okAq) {
+    reiniciosConsecutivosAq = 10;
+    uint32_t ep = getEpochAtual();
+    ultimoDiaLogErroAq = (ep > 0) ? (ep / 86400UL) : 1UL;
+    StorageModel::logError(getDataHoraAtual().c_str(), "Falha na inicializacao do sensor VL53L0X Aquario (0x30)");
+  }
+  if (!okRes) {
+    reiniciosConsecutivosRes = 10;
+    uint32_t ep = getEpochAtual();
+    ultimoDiaLogErroRes = (ep > 0) ? (ep / 86400UL) : 1UL;
+    StorageModel::logError(getDataHoraAtual().c_str(), "Falha na inicializacao do sensor VL53L0X Reservatorio (0x31)");
+  }
+
   return (okAq && okRes);
+}
+
+DiagnosticoI2C SensorModel::reconfigurarSensoresI2C() {
+  logPrintln("[I2C-DIAG] Executando reconfiguracao completa dos sensores VL53L0X via XSHUT...");
+  esp_task_wdt_reset();
+
+  falhasI2CAq = 0;
+  falhasI2CRes = 0;
+  reiniciosConsecutivosAq = 0;
+  reiniciosConsecutivosRes = 0;
+
+  Wire.end();
+  delay(20);
+  Wire.begin(21, 22);
+  Wire.setTimeOut(60);
+
+  digitalWrite(PIN_XSHUT_AQUARIO, LOW);
+  digitalWrite(PIN_XSHUT_RESERV, LOW);
+  delay(30);
+
+  bool okAq = configurarSensorAquario();
+  bool okRes = configurarSensorReservatorio();
+  rtc.Begin();
+
+  delay(30);
+  uint16_t dAq = okAq ? getDistanciaAquario() : 8191;
+  uint16_t dRes = okRes ? getDistanciaReservatorio() : 8191;
+
+  if (!okAq || dAq == 0 || dAq >= 2000) {
+    reiniciosConsecutivosAq = 10;
+  }
+  if (!okRes || dRes == 0 || dRes >= 2000) {
+    reiniciosConsecutivosRes = 10;
+  }
+
+  logPrintf("[I2C-DIAG] Resultado: Aquario=%s (%u mm) | Reservatorio=%s (%u mm)\n",
+            (reiniciosConsecutivosAq == 0) ? "OK" : "FALHA", dAq,
+            (reiniciosConsecutivosRes == 0) ? "OK" : "FALHA", dRes);
+
+  return {
+    (reiniciosConsecutivosAq == 0),
+    (reiniciosConsecutivosRes == 0),
+    dAq,
+    dRes,
+    reiniciosConsecutivosAq,
+    reiniciosConsecutivosRes
+  };
+}
+
+bool SensorModel::isSensoresDistanciaOk() const {
+  return (reiniciosConsecutivosAq < 10 && reiniciosConsecutivosRes < 10);
 }
 
 void SensorModel::sincronizarNTPeAtualizarRTC() {
@@ -94,7 +160,14 @@ float SensorModel::getTemperatura() {
   return AquarioLogic::calcularTemperaturaNTC(rNtc);
 }
 
-uint16_t SensorModel::lerSensorComFiltro(VL53L0X &sensor, uint8_t &contadorFalhas, uint16_t &ultimaValida, bool isAquario) {
+uint16_t SensorModel::lerSensorComFiltro(
+    VL53L0X &sensor,
+    uint8_t &contadorFalhas,
+    uint8_t &reiniciosConsecutivos,
+    uint32_t &ultimoDiaLogErro,
+    uint16_t &ultimaValida,
+    bool isAquario) {
+
   uint16_t amostrasValidas[3];
   uint8_t qtdValidas = 0;
 
@@ -108,6 +181,7 @@ uint16_t SensorModel::lerSensorComFiltro(VL53L0X &sensor, uint8_t &contadorFalha
 
   if (qtdValidas > 0) {
     contadorFalhas = 0;
+    reiniciosConsecutivos = 0;
     uint16_t resultado = amostrasValidas[0];
 
     if (qtdValidas == 2) {
@@ -129,17 +203,35 @@ uint16_t SensorModel::lerSensorComFiltro(VL53L0X &sensor, uint8_t &contadorFalha
     return resultado;
   }
 
-  // Nenhuma amostra valida: NAO mascara com ultimaValida para evitar enchimento infinito!
   contadorFalhas++;
   if (contadorFalhas >= 3) {
-    logPrintf("[I2C-XSHUT] Falha persistente no sensor %s. Reiniciando barramento I2C...\n",
-              isAquario ? "AQUARIO" : "RESERVATORIO");
     contadorFalhas = 0;
+    if (reiniciosConsecutivos < 250) {
+      reiniciosConsecutivos++;
+    }
+
+    logPrintf("[I2C-XSHUT] Falha no sensor %s (tentativa reinicio #%u). Reiniciando I2C...\n",
+              isAquario ? "AQUARIO" : "RESERVATORIO", reiniciosConsecutivos);
+
+    uint32_t epochAgora = getEpochAtual();
+    if (AquarioLogic::deveRegistrarErroSensorDiario(reiniciosConsecutivos, 10, epochAgora, ultimoDiaLogErro)) {
+      ultimoDiaLogErro = (epochAgora > 0) ? (epochAgora / 86400UL) : 1UL;
+      char msgErro[160];
+      snprintf(msgErro, sizeof(msgErro),
+               "Falha persistente sensor VL53L0X %s apos 10 tentativas de reinicializacao",
+               isAquario ? "Aquario" : "Reservatorio");
+      StorageModel::logError(getDataHoraAtual().c_str(), msgErro);
+    }
+
     esp_task_wdt_reset();
     Wire.end();
-    delay(10);
+    delay(15);
     Wire.begin(21, 22);
-    Wire.setTimeOut(50);
+    Wire.setTimeOut(60);
+
+    digitalWrite(PIN_XSHUT_AQUARIO, LOW);
+    digitalWrite(PIN_XSHUT_RESERV, LOW);
+    delay(20);
 
     configurarSensorAquario();
     configurarSensorReservatorio();
@@ -149,11 +241,11 @@ uint16_t SensorModel::lerSensorComFiltro(VL53L0X &sensor, uint8_t &contadorFalha
 }
 
 uint16_t SensorModel::getDistanciaAquario() {
-  return lerSensorComFiltro(sensorAq, falhasI2CAq, ultimaDistAqValida, true);
+  return lerSensorComFiltro(sensorAq, falhasI2CAq, reiniciosConsecutivosAq, ultimoDiaLogErroAq, ultimaDistAqValida, true);
 }
 
 uint16_t SensorModel::getDistanciaReservatorio() {
-  return lerSensorComFiltro(sensorRes, falhasI2CRes, ultimaDistResValida, false);
+  return lerSensorComFiltro(sensorRes, falhasI2CRes, reiniciosConsecutivosRes, ultimoDiaLogErroRes, ultimaDistResValida, false);
 }
 
 float SensorModel::getVolumeAquario(const SystemConfig &config) {
