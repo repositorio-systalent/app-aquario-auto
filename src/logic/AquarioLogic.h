@@ -141,7 +141,6 @@ inline MotivoFimEtapaTPA avaliarEtapaEnchimento(
     return TPA_FIM_ERRO_SENSOR;
   }
 
-  // Checa nível alvo PRIMEIRO para desligar bomba imediatamente ao atingir aqDistMaxMm
   bool atingeNivel = (leituraAqValida && distAqMm <= aqDistMaxMm);
   if (atingeNivel) return TPA_FIM_NIVEL_ATINGIDO;
 
@@ -298,30 +297,55 @@ inline bool deveRegistrarErroSensorDiario(
 }
 
 // ============================================================================
-// 7. AUTOCURA DE CONFIGURAÇÃO (SELEÇÃO DE FONTE VÁLIDA PRINCIPAL / BACKUP)
+// 7. FLUXO DE CARGA INICIAL E BACKUP DIÁRIO NO SERVIDOR (00:00h + 3 RETRIES)
 // ============================================================================
 
-enum FonteConfiguracao {
-  CFG_FONTE_NENHUMA = 0,
-  CFG_FONTE_SD_PRINCIPAL,
-  CFG_FONTE_SD_BACKUP,
-  CFG_FONTE_FLASH_PRINCIPAL,
-  CFG_FONTE_FLASH_BACKUP
+enum FonteCargaInicial {
+  CARGA_INICIAL_NENHUMA = 0,
+  CARGA_INICIAL_SD,
+  CARGA_INICIAL_FLASH
 };
 
-inline FonteConfiguracao selecionarFonteConfiguracao(
+// Regra 6:
+// 1. Se SD montou e possui config válido -> lê do SD e atualiza a Flash interna
+// 2. Se SD falhou (ou não tem config válido) -> tenta ler da Flash interna
+inline FonteCargaInicial selecionarFonteCargaInicial(
     bool sdDisponivel,
-    bool sdPrincipalValido,
-    bool sdBackupValido,
-    bool flashPrincipalValido,
-    bool flashBackupValido) {
-  if (sdDisponivel) {
-    if (sdPrincipalValido) return CFG_FONTE_SD_PRINCIPAL;
-    if (sdBackupValido) return CFG_FONTE_SD_BACKUP;
+    bool sdConfigValido,
+    bool flashConfigValido) {
+  if (sdDisponivel && sdConfigValido) return CARGA_INICIAL_SD;
+  if (flashConfigValido) return CARGA_INICIAL_FLASH;
+  return CARGA_INICIAL_NENHUMA;
+}
+
+// Regra 5:
+// Avalia se deve disparar o backup diário às 00:00h ou uma das 3 retentivas a cada 15 min (900s)
+inline bool deveExecutarBackupDiario(
+    bool servidorAtivo,
+    bool operacaoEmAndamento,
+    uint32_t epochAtual,
+    int horaAtual,
+    int minAtual,
+    uint32_t ultimoDiaBackupSucesso,
+    uint8_t tentativasNoDia,
+    uint32_t epochUltimaTentativa,
+    uint8_t maxRetentivas = 3,
+    uint32_t intervaloRetrySeg = 900UL) {
+
+  if (!servidorAtivo || operacaoEmAndamento || epochAtual == 0) return false;
+
+  uint32_t diaAtual = epochAtual / 86400UL;
+  if (ultimoDiaBackupSucesso == diaAtual) return false;
+
+  // Disparo inicial às 00:00h (primeira tentativa do dia)
+  if (tentativasNoDia == 0) {
+    return (horaAtual == 0 && minAtual == 0);
   }
-  if (flashPrincipalValido) return CFG_FONTE_FLASH_PRINCIPAL;
-  if (flashBackupValido) return CFG_FONTE_FLASH_BACKUP;
-  return CFG_FONTE_NENHUMA;
+
+  // Máximo de 1 tentativa inicial + 3 retentivas = 4 tentativas totais no dia
+  if (tentativasNoDia > maxRetentivas) return false;
+
+  return ((uint32_t)(epochAtual - epochUltimaTentativa) >= intervaloRetrySeg);
 }
 
 } // namespace AquarioLogic

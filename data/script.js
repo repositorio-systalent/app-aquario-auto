@@ -140,7 +140,7 @@ function carregarConfiguracoes() {
 
 function salvarConfigTPA() {
   pausarPolling = true;
-  mostrarLoading('Gravando configurações da TPA no ESP32...');
+  mostrarLoading('Salvando configurações da TPA no Cartão SD...');
 
   const periodicidade = document.getElementById('rad_2x').checked ? 2 : 1;
   const dados = {
@@ -169,9 +169,9 @@ function salvarConfigTPA() {
       const res = await r.json();
       esconderLoading();
       if (!r.ok || res.status === 'erro') {
-        alert('Erro ao salvar: ' + (res.mensagem || 'Falha na gravação'));
+        alert('❌ Erro: ' + (res.mensagem || 'Falha ao salvar no Cartão SD'));
       } else {
-        alert(res.mensagem || 'Configurações da TPA salvas com sucesso!');
+        alert('✅ ' + (res.mensagem || 'Configurações de TPA salvas e aplicadas!'));
         carregarConfiguracoes();
       }
     })
@@ -198,7 +198,7 @@ function salvarConfigNivel() {
   }
 
   pausarPolling = true;
-  mostrarLoading('Salvando ajustes do nível da água...');
+  mostrarLoading('Salvando ajustes do nível no Cartão SD...');
 
   const dadosNivel = {
     nivel_auto_ativo: document.getElementById('cfg_nivel_ativo').checked,
@@ -211,11 +211,15 @@ function salvarConfigNivel() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(dadosNivel)
   })
-    .then(r => r.json())
-    .then(res => {
+    .then(async r => {
+      const res = await r.json();
       esconderLoading();
-      alert(res.mensagem || 'Ajustes do nível da água salvos com sucesso!');
-      carregarConfiguracoes();
+      if (!r.ok || res.status === 'erro') {
+        alert('❌ Erro: ' + (res.mensagem || 'Falha ao salvar no Cartão SD'));
+      } else {
+        alert('✅ ' + (res.mensagem || 'Ajustes do nível da água salvos com sucesso!'));
+        carregarConfiguracoes();
+      }
     })
     .catch(() => {
       esconderLoading();
@@ -227,7 +231,7 @@ function salvarConfigNivel() {
 }
 
 function salvarConfigWiFi() {
-  mostrarLoading('Gravando configurações no ESP32...');
+  mostrarLoading('Gravando Wi-Fi no Cartão SD...');
 
   const dados = {
     wifi_ssid: document.getElementById('wifi_ssid').value,
@@ -239,13 +243,18 @@ function salvarConfigWiFi() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(dados)
   })
-    .then(r => r.json())
-    .then(() => {
+    .then(async r => {
+      const res = await r.json();
+      if (!r.ok || res.status === 'erro') {
+        esconderLoading();
+        alert('❌ Erro: ' + (res.mensagem || 'Falha ao salvar Wi-Fi no SD'));
+        return;
+      }
       mostrarLoading('Configurações salvas! Reiniciando ESP32 e recarregando página...');
       setTimeout(() => { location.reload(); }, 5000);
     }).catch(() => {
-      mostrarLoading('Reiniciando ESP32 e reconectando...');
-      setTimeout(() => { location.reload(); }, 5000);
+      esconderLoading();
+      alert('Erro de comunicação ao salvar Wi-Fi.');
     });
 }
 
@@ -345,8 +354,8 @@ function atualizarDashboard() {
 }
 
 function carregarLogs() {
-  document.getElementById('box-log-tpa').innerText = 'Buscando registros no SD...';
-  document.getElementById('box-log-erro').innerText = 'Buscando erros no SD...';
+  document.getElementById('box-log-tpa').innerText = 'Buscando históricos de execução...';
+  document.getElementById('box-log-erro').innerText = 'Buscando erros...';
 
   fetch('/api/logs')
     .then(r => r.json())
@@ -357,7 +366,7 @@ function carregarLogs() {
 }
 
 function limparLog(tipo) {
-  if (!confirm('Deseja realmente apagar este arquivo de log do SD Card?')) return;
+  if (!confirm('Deseja realmente apagar este arquivo de log?')) return;
   fetch('/api/logs/clear?tipo=' + tipo, { method: 'POST' })
     .then(() => carregarLogs());
 }
@@ -423,7 +432,7 @@ function salvarConfigTemp() {
   }
 
   pausarPolling = true;
-  mostrarLoading('Salvando configurações de temperatura...');
+  mostrarLoading('Salvando configurações de temperatura no Cartão SD...');
 
   const dadosTemp = {
     temp_controle_ativo: document.getElementById('cfg_temp_ativo').checked,
@@ -438,11 +447,15 @@ function salvarConfigTemp() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(dadosTemp)
   })
-    .then(r => r.json())
-    .then(res => {
+    .then(async r => {
+      const res = await r.json();
       esconderLoading();
-      alert(res.mensagem || 'Configurações de temperatura salvas e aplicadas!');
-      carregarConfiguracoes();
+      if (!r.ok || res.status === 'erro') {
+        alert('❌ Erro: ' + (res.mensagem || 'Falha ao salvar no Cartão SD'));
+      } else {
+        alert('✅ ' + (res.mensagem || 'Configurações de temperatura salvas e aplicadas!'));
+        carregarConfiguracoes();
+      }
     })
     .catch(() => {
       esconderLoading();
@@ -462,7 +475,7 @@ function salvarConfigServidor() {
     return;
   }
 
-  mostrarLoading('Salvando integração com servidor...');
+  mostrarLoading('Salvando integração com servidor no Cartão SD...');
   fetch('/api/config_servidor', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -472,15 +485,64 @@ function salvarConfigServidor() {
       servidor_url: url
     })
   })
-    .then(r => r.json())
-    .then(res => {
+    .then(async r => {
+      const res = await r.json();
       esconderLoading();
-      alert(res.mensagem || 'Configuração do servidor salva com sucesso!');
-      carregarConfiguracoes();
+      if (!r.ok || res.status === 'erro') {
+        alert('❌ Erro: ' + (res.mensagem || 'Falha ao salvar no SD'));
+      } else {
+        alert('✅ ' + (res.mensagem || 'Configuração do servidor salva com sucesso!'));
+        carregarConfiguracoes();
+      }
     })
     .catch(() => {
       esconderLoading();
       alert('Erro ao salvar configuração do servidor.');
+    });
+}
+
+function recuperarBackupServidor() {
+  if (!confirm('Deseja recuperar o backup de configurações do servidor, sobrescrever o Cartão SD e reiniciar o ESP32?')) return;
+
+  pausarPolling = true;
+  const msgEl = document.getElementById('msg_backup_servidor');
+  if (msgEl) {
+    msgEl.style.color = '#38bdf8';
+    msgEl.innerText = 'Buscando backup no servidor...';
+  }
+  mostrarLoading('Recuperando backup do servidor e gravando no Cartão SD...');
+
+  fetch('/api/config_recuperar_servidor', { method: 'POST' })
+    .then(async r => {
+      const res = await r.json();
+      if (!r.ok || res.status === 'erro') {
+        esconderLoading();
+        const errTxt = res.mensagem || 'Falha ao recuperar backup do servidor.';
+        if (msgEl) {
+          msgEl.style.color = '#ef4444';
+          msgEl.innerText = '❌ ' + errTxt;
+        }
+        alert('❌ ' + errTxt);
+        pausarPolling = false;
+        return;
+      }
+
+      if (msgEl) {
+        msgEl.style.color = '#10b981';
+        msgEl.innerText = '✅ ' + res.mensagem;
+      }
+      mostrarLoading('Backup gravado no SD! Reiniciando ESP32 e recarregando...');
+      setTimeout(() => { location.reload(); }, 5000);
+    })
+    .catch(() => {
+      esconderLoading();
+      const errTxt = 'Erro de comunicação com o ESP32 ao tentar recuperar backup.';
+      if (msgEl) {
+        msgEl.style.color = '#ef4444';
+        msgEl.innerText = '❌ ' + errTxt;
+      }
+      alert('❌ ' + errTxt);
+      pausarPolling = false;
     });
 }
 

@@ -26,7 +26,14 @@ WiFiClient telnetClient;
 
 static uint32_t ultimoCheckWifiMs = 0;
 static uint32_t ultimoPushTelemetriaMs = 0;
+static uint32_t ultimoCheckBackupMs = 0;
 static bool wifiEstavaConectado = false;
+
+// Controle do Backup Diário às 00:00h (Regra 5)
+static uint32_t ultimoDiaBackupSucesso = 0;
+static uint32_t diaControleTentativasBackup = 0;
+static uint8_t tentativasBackupHoje = 0;
+static uint32_t epochUltimaTentativaBackup = 0;
 
 void logPrint(const String &msg) {
   Serial.print(msg);
@@ -98,6 +105,60 @@ const char* obterMotivoReset(esp_reset_reason_t reason) {
   }
 }
 
+void executarRotinaBackupServidor(uint32_t epochAgora) {
+  uint32_t diaAtual = epochAgora / 86400UL;
+  if (diaControleTentativasBackup != diaAtual) {
+    diaControleTentativasBackup = diaAtual;
+    tentativasBackupHoje = 0;
+  }
+
+  tentativasBackupHoje++;
+  epochUltimaTentativaBackup = epochAgora;
+  String dh = sensores.getDataHoraAtual();
+
+  logPrintf("[BACKUP-SRV] Iniciando backup diario no servidor (tentativa %u/4)...\n", tentativasBackupHoje);
+  esp_task_wdt_reset();
+
+  // Antes de cada tentativa valida se o Wi-Fi esta OK e tenta reconectar se necessario
+  if (WiFi.status() != WL_CONNECTED) {
+    logPrintln("[BACKUP-SRV] Wi-Fi desconectado. Tentando reconectar antes do backup...");
+    WiFi.disconnect();
+    WiFi.reconnect();
+    uint8_t espera = 0;
+    while (WiFi.status() != WL_CONNECTED && espera < 16) {
+      delay(500);
+      esp_task_wdt_reset();
+      espera++;
+    }
+  }
+
+  if (WiFi.status() != WL_CONNECTED) {
+    char msgErr[180];
+    snprintf(msgErr, sizeof(msgErr),
+             "Falha no backup diario (tentativa %u/4): Wi-Fi desconectado mesmo apos tentativa de reconexao",
+             tentativasBackupHoje);
+    StorageModel::logError(dh.c_str(), msgErr);
+    return;
+  }
+
+  String jsonCfg = StorageModel::serializeConfigToJson(sysConfig);
+  String erroBackup;
+  if (TelemetryClient::enviarBackupConfig(jsonCfg, erroBackup)) {
+    ultimoDiaBackupSucesso = diaAtual;
+    char msgOk[160];
+    snprintf(msgOk, sizeof(msgOk), "Backup diario de configuracoes enviado ao servidor com sucesso (tentativa %u)", tentativasBackupHoje);
+    StorageModel::logExecucao(dh.c_str(), String(msgOk));
+    logPrintln(String("[BACKUP-SRV] ") + msgOk);
+  } else {
+    char msgErr[210];
+    snprintf(msgErr, sizeof(msgErr),
+             "Falha no backup diario (tentativa %u/4): %s",
+             tentativasBackupHoje, erroBackup.c_str());
+    StorageModel::logError(dh.c_str(), msgErr);
+  }
+  esp_task_wdt_reset();
+}
+
 void setup() {
   Serial.begin(115200);
   delay(500);
@@ -112,19 +173,20 @@ void setup() {
   esp_task_wdt_add(NULL);
 
   LittleFS.begin(true);
+
+  // Regra 6: Primeiro monta o SD; se montar, le do SD e atualiza memoria interna; senao tenta memoria interna
   bool sdOk = StorageModel::initSD();
   bool cfgOk = StorageModel::loadConfig(sysConfig);
   StorageModel::incrementBootCounter(sysConfig);
   TelemetryClient::init(sysConfig);
 
-  // Inicializa sensores I2C e RTC antes de gravar logs de boot para ter timestamp válido
   sensores.initSensors();
 
   if (!sdOk) {
-    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Falha na inicializacao do Cartao SD no boot");
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Falha na inicializacao do Cartao SD no boot (usando memoria interna)");
   }
   if (!cfgOk) {
-    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Falha ao ler config.json no boot (usando padroes)");
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), "Falha ao ler configuracao no boot (usando padroes)");
   }
 
   esp_reset_reason_t motivo = esp_reset_reason();
@@ -206,6 +268,29 @@ void loop() {
         WiFi.reconnect();
       } else {
         wifiEstavaConectado = true;
+      }
+    }
+
+    // Regra 5: Backup diário às 00:00h + até 3 retentivas a cada 15 min
+    if ((uint32_t)(agoraMs - ultimoCheckBackupMs) >= 15000UL) {
+      ultimoCheckBackupMs = agoraMs;
+      uint32_t ep = sensores.getEpochAtual();
+      RtcDateTime dt = sensores.getDateTimeAtual();
+      uint32_t diaAtual = (ep > 0) ? (ep / 86400UL) : 0;
+      uint8_t tentDia = (diaControleTentativasBackup == diaAtual) ? tentativasBackupHoje : 0;
+
+      if (AquarioLogic::deveExecutarBackupDiario(
+            sysConfig.servidor_ativo,
+            tpa.isEmAndamento(),
+            ep,
+            dt.Hour(),
+            dt.Minute(),
+            ultimoDiaBackupSucesso,
+            tentDia,
+            epochUltimaTentativaBackup,
+            3,
+            900UL)) {
+        executarRotinaBackupServidor(ep);
       }
     }
 

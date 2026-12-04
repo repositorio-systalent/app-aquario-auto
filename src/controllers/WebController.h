@@ -27,6 +27,7 @@ private:
   void handleSaveConfigTemp();
   void handleSaveConfigWiFi();
   void handleSaveConfigServidor();
+  void handleRecuperarBackupServidor();
   void handleReconfigurarSensores();
   void handleWifiScan();
 

@@ -62,7 +62,7 @@
       </div>
     </div>
 
-    <!-- TELA 2: CONFIGURAÇÕES (TPA E TEMPERATURA EM BOXES INDEPENDENTES) -->
+    <!-- TELA 2: CONFIGURAÇÕES -->
     <div id="tela-config" class="hidden">
 
       <!-- BOX 1: CONFIGURAÇÃO DA TPA -->
@@ -184,7 +184,7 @@
         </div>
       </section>
 
-      <!-- BOX 3: AJUSTES DO NÍVEL DA ÁGUA (REPOSIÇÃO POR EVAPORAÇÃO) -->
+      <!-- BOX 3: AJUSTES DO NÍVEL DA ÁGUA -->
       <section class="config-box">
         <div class="box-header" style="background: linear-gradient(135deg, #0096c7, #48cae4);">
           <h2>📏 Ajustes do Nível da Água</h2>
@@ -215,11 +215,11 @@
 
     </div>
 
-    <!-- TELA 3: LOGS E ERROS -->
+    <!-- TELA 3: LOGS E ERROS (Regra 1: Históricos Execução) -->
     <div id="tela-logs" class="hidden">
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <h2>Histórico de TPAs</h2>
+          <h2>Históricos Execução</h2>
           <div>
             <button class="btn btn-primary" onclick="carregarLogs()">Atualizar</button>
             <button class="btn btn-danger" onclick="limparLog('tpa')">Limpar</button>
@@ -237,7 +237,7 @@
       </div>
     </div>
 
-    <!-- TELA 4: REDE E SISTEMA -->
+    <!-- TELA 4: REDE E SISTEMA (Regra 7: Recuperar Backup do Servidor) -->
     <div id="tela-sistema" class="hidden">
       <div class="card">
         <h2>Diagnóstico &amp; Manutenção de Sensores I2C</h2>
@@ -250,7 +250,7 @@
       </div>
 
       <div class="card">
-        <h2>Servidor Local &amp; Identificação (Multi-ESP)</h2>
+        <h2>Servidor Local &amp; Backup (Multi-ESP)</h2>
         <label>ID Único deste ESP32 (Hardware MAC):</label>
         <input type="text" id="sys_device_id" readonly style="opacity:0.75; font-weight:bold;">
 
@@ -259,15 +259,21 @@
 
         <label style="display:flex; align-items:center; gap:8px; margin:14px 0; cursor:pointer;">
           <input type="checkbox" id="sys_servidor_ativo" style="width:18px; height:18px;">
-          <strong>Ativar envio de dados para o Servidor Local</strong>
+          <strong>Ativar envio de dados e backup diário (00:00h) para o Servidor</strong>
         </label>
 
         <label>URL do Servidor Local (FastAPI):</label>
         <input type="text" id="sys_servidor_url" placeholder="http://192.168.15.20:5000">
 
-        <button class="btn btn-primary" style="margin-top:12px;" onclick="salvarConfigServidor()">
-          💾 Salvar Integração com Servidor
-        </button>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:12px;">
+          <button class="btn btn-primary" onclick="salvarConfigServidor()">
+            💾 Salvar Integração com Servidor
+          </button>
+          <button class="btn btn-danger" style="background:#d97706;" onclick="recuperarBackupServidor()">
+            ☁️ Recuperar Configurações do Servidor
+          </button>
+        </div>
+        <p id="msg_backup_servidor" style="margin-top:10px; font-size:0.9rem; font-weight:bold;"></p>
       </div>
 
       <div class="card">
@@ -297,7 +303,7 @@
   <div id="loading-overlay" class="modal hidden">
     <div class="loading-box">
       <div class="spinner"></div>
-      <p id="loading-text">Salvando configurações e reiniciando ESP32...</p>
+      <p id="loading-text">Processando...</p>
     </div>
   </div>
   <script src="script.js"></script>

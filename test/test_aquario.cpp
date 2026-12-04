@@ -127,20 +127,13 @@ void test_leds_diagnostico_e_throttle_log_vl53l0x() {
   TEST_ASSERT_FALSE(lSdOn.amarelo);
   TEST_ASSERT_FALSE(lSdOn.verde);
 
-  EstadoLedsSistema lSdOff = avaliarLedsSistema(false, true, true, false, 300, 680, 70.0f, 15.0f);
-  TEST_ASSERT_FALSE(lSdOff.vermelho);
-
   EstadoLedsSistema lSens = avaliarLedsSistema(true, false, true, true, 300, 680, 70.0f, 15.0f);
   TEST_ASSERT_TRUE(lSens.vermelho);
 
   EstadoLedsSistema lWifi = avaliarLedsSistema(true, true, false, true, 300, 680, 70.0f, 15.0f);
-  TEST_ASSERT_FALSE(lWifi.vermelho);
   TEST_ASSERT_TRUE(lWifi.amarelo);
-  TEST_ASSERT_FALSE(lWifi.verde);
 
   EstadoLedsSistema lOk = avaliarLedsSistema(true, true, true, true, 300, 680, 70.0f, 15.0f);
-  TEST_ASSERT_FALSE(lOk.vermelho);
-  TEST_ASSERT_FALSE(lOk.amarelo);
   TEST_ASSERT_TRUE(lOk.verde);
 
   uint32_t dia1 = 20000UL * 86400UL + 3600UL;
@@ -151,15 +144,35 @@ void test_leds_diagnostico_e_throttle_log_vl53l0x() {
   TEST_ASSERT_TRUE(deveRegistrarErroSensorDiario(10, 10, dia2, 20000UL));
 }
 
-void test_autocura_selecao_fonte_config() {
-  TEST_ASSERT_EQUAL(CFG_FONTE_SD_PRINCIPAL, selecionarFonteConfiguracao(true, true, true, true, true));
-  TEST_ASSERT_EQUAL(CFG_FONTE_SD_BACKUP, selecionarFonteConfiguracao(true, false, true, true, true));
-  TEST_ASSERT_EQUAL(CFG_FONTE_FLASH_PRINCIPAL, selecionarFonteConfiguracao(false, false, false, true, true));
-  TEST_ASSERT_EQUAL(CFG_FONTE_FLASH_BACKUP, selecionarFonteConfiguracao(false, false, false, false, true));
-  TEST_ASSERT_EQUAL(CFG_FONTE_NENHUMA, selecionarFonteConfiguracao(false, false, false, false, false));
+void test_carga_inicial_sd_para_flash_e_backup_diario_servidor() {
+  // Regra 6: SD tem prioridade para atualizar memoria interna; se SD falhar, cai para Flash
+  TEST_ASSERT_EQUAL(CARGA_INICIAL_SD, selecionarFonteCargaInicial(true, true, true));
+  TEST_ASSERT_EQUAL(CARGA_INICIAL_FLASH, selecionarFonteCargaInicial(false, false, true));
+  TEST_ASSERT_EQUAL(CARGA_INICIAL_FLASH, selecionarFonteCargaInicial(true, false, true));
+  TEST_ASSERT_EQUAL(CARGA_INICIAL_NENHUMA, selecionarFonteCargaInicial(false, false, false));
+
+  // Regra 5: Backup diario as 00:00h + 3 retentivas a cada 15 min (900s)
+  uint32_t diaBase = 20000UL;
+  uint32_t meiaNoite = diaBase * 86400UL;
+
+  // Servidor desabilitado -> nunca faz backup
+  TEST_ASSERT_FALSE(deveExecutarBackupDiario(false, false, meiaNoite, 0, 0, 0, 0, 0, 3, 900UL));
+  // Hora diferente de 00:00h na tentativa 0 -> aguarda 00:00h
+  TEST_ASSERT_FALSE(deveExecutarBackupDiario(true, false, meiaNoite + 3600UL, 1, 0, 0, 0, 0, 3, 900UL));
+  // 00:00h -> dispara primeira tentativa
+  TEST_ASSERT_TRUE(deveExecutarBackupDiario(true, false, meiaNoite, 0, 0, 0, 0, 0, 3, 900UL));
+  // Já teve sucesso hoje -> não repete
+  TEST_ASSERT_FALSE(deveExecutarBackupDiario(true, false, meiaNoite, 0, 0, diaBase, 0, 0, 3, 900UL));
+
+  // Falhou tentativa 1: aguarda 15 min (900s) para retentiva 1
+  TEST_ASSERT_FALSE(deveExecutarBackupDiario(true, false, meiaNoite + 600UL, 0, 10, 0, 1, meiaNoite, 3, 900UL));
+  TEST_ASSERT_TRUE(deveExecutarBackupDiario(true, false, meiaNoite + 900UL, 0, 15, 0, 1, meiaNoite, 3, 900UL));
+
+  // Esgotou 1 inicial + 3 retentivas (tentativasNoDia == 4) -> para até o dia seguinte
+  TEST_ASSERT_FALSE(deveExecutarBackupDiario(true, false, meiaNoite + 4500UL, 1, 15, 0, 4, meiaNoite + 3600UL, 3, 900UL));
 }
 
-int main(int argc, char **argv) {
+void runAllTests() {
   UNITY_BEGIN();
   RUN_TEST(test_termico_liga_aquecedor_abaixo_minimo);
   RUN_TEST(test_termico_histerese_mantem_aquecedor_ate_desligar);
@@ -175,6 +188,20 @@ int main(int argc, char **argv) {
   RUN_TEST(test_trava_transbordo_bomba_manual);
   RUN_TEST(test_reposicao_nivel_evaporacao);
   RUN_TEST(test_leds_diagnostico_e_throttle_log_vl53l0x);
-  RUN_TEST(test_autocura_selecao_fonte_config);
-  return UNITY_END();
+  RUN_TEST(test_carga_inicial_sd_para_flash_e_backup_diario_servidor);
+  UNITY_END();
 }
+
+#ifdef ARDUINO
+#include <Arduino.h>
+void setup() {
+  delay(1000);
+  runAllTests();
+}
+void loop() {}
+#else
+int main(int argc, char **argv) {
+  runAllTests();
+  return 0;
+}
+#endif

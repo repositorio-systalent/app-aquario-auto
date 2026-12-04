@@ -52,6 +52,7 @@ void WebController::init() {
   server.on("/api/config_wifi", HTTP_POST, [this]() { handleSaveConfigWiFi(); });
   server.on("/api/wifi_scan", HTTP_GET, [this]() { handleWifiScan(); });
   server.on("/api/config_servidor", HTTP_POST, [this]() { handleSaveConfigServidor(); });
+  server.on("/api/config_recuperar_servidor", HTTP_POST, [this]() { handleRecuperarBackupServidor(); });
   server.on("/api/sensores/reconfigurar", HTTP_POST, [this]() { handleReconfigurarSensores(); });
 
   server.on("/api/bomba", HTTP_GET, [this]() { handleBomba(); });
@@ -146,9 +147,14 @@ void WebController::handleReconfigurarSensores() {
   server.send(200, "application/json", out);
 }
 
+// Regra 4 & Regra 8:
+// - Salva primeiro no Cartao SD, registra no Historicos Execucao e depois atualiza a memoria interna
+// - Aplica imediatamente sem reiniciar o ESP32
 void WebController::handleSaveConfigTPA() {
   logPrintln("[WEB] Recebido POST /api/config_tpa");
   esp_task_wdt_reset();
+
+  SystemConfig candidato = config;
 
   if (server.hasArg("plain") && server.arg("plain").length() > 0) {
     StaticJsonDocument<1024> doc;
@@ -157,60 +163,65 @@ void WebController::handleSaveConfigTPA() {
       server.send(400, "application/json", WebViews::renderErrorJson("JSON invalido"));
       return;
     }
-    config.tpa_periodicidade = doc["tpa_periodicidade"] | config.tpa_periodicidade;
-    strlcpy(config.tpa_hora1, doc["tpa_hora1"] | config.tpa_hora1, sizeof(config.tpa_hora1));
-    strlcpy(config.tpa_hora2, doc["tpa_hora2"] | config.tpa_hora2, sizeof(config.tpa_hora2));
-    config.aq_dist_max_mm = doc["aq_dist_max_mm"] | config.aq_dist_max_mm;
-    config.aq_dist_min_mm = doc["aq_dist_min_mm"] | config.aq_dist_min_mm;
-    config.res_dist_max_mm = doc["res_dist_max_mm"] | config.res_dist_max_mm;
-    config.res_dist_min_mm = doc["res_dist_min_mm"] | config.res_dist_min_mm;
-    config.res_volume_total_l = doc["res_volume_total_l"] | config.res_volume_total_l;
-    config.res_percent_critico = doc["res_percent_critico"] | config.res_percent_critico;
-    config.tempo_max_drenagem_seg = doc["tempo_max_drenagem_seg"] | config.tempo_max_drenagem_seg;
-    config.tempo_max_enchimento_seg = doc["tempo_max_enchimento_seg"] | config.tempo_max_enchimento_seg;
-    config.tempo_pausa_pos_dreno_seg = doc["tempo_pausa_pos_dreno_seg"] | config.tempo_pausa_pos_dreno_seg;
-    config.tempo_estabilizacao_seg = doc["tempo_estabilizacao_seg"] | config.tempo_estabilizacao_seg;
-    config.tolerancia_estabilizacao_mm = doc["tolerancia_estabilizacao_mm"] | config.tolerancia_estabilizacao_mm;
+    candidato.tpa_periodicidade = doc["tpa_periodicidade"] | candidato.tpa_periodicidade;
+    strlcpy(candidato.tpa_hora1, doc["tpa_hora1"] | candidato.tpa_hora1, sizeof(candidato.tpa_hora1));
+    strlcpy(candidato.tpa_hora2, doc["tpa_hora2"] | candidato.tpa_hora2, sizeof(candidato.tpa_hora2));
+    candidato.aq_dist_max_mm = doc["aq_dist_max_mm"] | candidato.aq_dist_max_mm;
+    candidato.aq_dist_min_mm = doc["aq_dist_min_mm"] | candidato.aq_dist_min_mm;
+    candidato.res_dist_max_mm = doc["res_dist_max_mm"] | candidato.res_dist_max_mm;
+    candidato.res_dist_min_mm = doc["res_dist_min_mm"] | candidato.res_dist_min_mm;
+    candidato.res_volume_total_l = doc["res_volume_total_l"] | candidato.res_volume_total_l;
+    candidato.res_percent_critico = doc["res_percent_critico"] | candidato.res_percent_critico;
+    candidato.tempo_max_drenagem_seg = doc["tempo_max_drenagem_seg"] | candidato.tempo_max_drenagem_seg;
+    candidato.tempo_max_enchimento_seg = doc["tempo_max_enchimento_seg"] | candidato.tempo_max_enchimento_seg;
+    candidato.tempo_pausa_pos_dreno_seg = doc["tempo_pausa_pos_dreno_seg"] | candidato.tempo_pausa_pos_dreno_seg;
+    candidato.tempo_estabilizacao_seg = doc["tempo_estabilizacao_seg"] | candidato.tempo_estabilizacao_seg;
+    candidato.tolerancia_estabilizacao_mm = doc["tolerancia_estabilizacao_mm"] | candidato.tolerancia_estabilizacao_mm;
   } else if (server.args() > 0) {
-    // Fallback para requisições form URL-encoded / query params (compatível com servidor antigo)
-    if (server.hasArg("periodicidade")) config.tpa_periodicidade = server.arg("periodicidade").toInt();
-    if (server.hasArg("hora1")) strlcpy(config.tpa_hora1, server.arg("hora1").c_str(), sizeof(config.tpa_hora1));
-    if (server.hasArg("hora2")) strlcpy(config.tpa_hora2, server.arg("hora2").c_str(), sizeof(config.tpa_hora2));
-    if (server.hasArg("aq_max")) config.aq_dist_max_mm = server.arg("aq_max").toInt();
-    if (server.hasArg("aq_min")) config.aq_dist_min_mm = server.arg("aq_min").toInt();
-    if (server.hasArg("res_max")) config.res_dist_max_mm = server.arg("res_max").toInt();
-    if (server.hasArg("res_min")) config.res_dist_min_mm = server.arg("res_min").toInt();
-    if (server.hasArg("res_vol")) config.res_volume_total_l = server.arg("res_vol").toFloat();
-    if (server.hasArg("res_crit")) config.res_percent_critico = server.arg("res_crit").toFloat();
-    if (server.hasArg("t_dreno")) config.tempo_max_drenagem_seg = server.arg("t_dreno").toInt();
-    if (server.hasArg("t_enche")) config.tempo_max_enchimento_seg = server.arg("t_enche").toInt();
-    if (server.hasArg("t_pausa")) config.tempo_pausa_pos_dreno_seg = server.arg("t_pausa").toInt();
-    if (server.hasArg("t_estab")) config.tempo_estabilizacao_seg = server.arg("t_estab").toInt();
-    if (server.hasArg("tol_estab")) config.tolerancia_estabilizacao_mm = server.arg("tol_estab").toInt();
+    if (server.hasArg("periodicidade")) candidato.tpa_periodicidade = server.arg("periodicidade").toInt();
+    if (server.hasArg("hora1")) strlcpy(candidato.tpa_hora1, server.arg("hora1").c_str(), sizeof(candidato.tpa_hora1));
+    if (server.hasArg("hora2")) strlcpy(candidato.tpa_hora2, server.arg("hora2").c_str(), sizeof(candidato.tpa_hora2));
+    if (server.hasArg("aq_max")) candidato.aq_dist_max_mm = server.arg("aq_max").toInt();
+    if (server.hasArg("aq_min")) candidato.aq_dist_min_mm = server.arg("aq_min").toInt();
+    if (server.hasArg("res_max")) candidato.res_dist_max_mm = server.arg("res_max").toInt();
+    if (server.hasArg("res_min")) candidato.res_dist_min_mm = server.arg("res_min").toInt();
+    if (server.hasArg("res_vol")) candidato.res_volume_total_l = server.arg("res_vol").toFloat();
+    if (server.hasArg("res_crit")) candidato.res_percent_critico = server.arg("res_crit").toFloat();
+    if (server.hasArg("t_dreno")) candidato.tempo_max_drenagem_seg = server.arg("t_dreno").toInt();
+    if (server.hasArg("t_enche")) candidato.tempo_max_enchimento_seg = server.arg("t_enche").toInt();
+    if (server.hasArg("t_pausa")) candidato.tempo_pausa_pos_dreno_seg = server.arg("t_pausa").toInt();
+    if (server.hasArg("t_estab")) candidato.tempo_estabilizacao_seg = server.arg("t_estab").toInt();
+    if (server.hasArg("tol_estab")) candidato.tolerancia_estabilizacao_mm = server.arg("tol_estab").toInt();
   } else {
     server.send(400, "application/json", WebViews::renderErrorJson("Payload vazio"));
     return;
   }
 
-  config.proxima_tpa_epoch = TPAController::calcularProximaTPAConfiguracao(
-    config.tpa_hora1, config.tpa_hora2, config.tpa_periodicidade, sensores
+  candidato.proxima_tpa_epoch = TPAController::calcularProximaTPAConfiguracao(
+    candidato.tpa_hora1, candidato.tpa_hora2, candidato.tpa_periodicidade, sensores
   );
 
-  bool ok = StorageModel::saveConfig(config);
-  esp_task_wdt_reset();
-
-  if (ok) {
-    logPrintf("[TPA-CFG] Salvo: aq_max=%u | aq_min=%u | hora1=%s\n",
-              config.aq_dist_max_mm, config.aq_dist_min_mm, config.tpa_hora1);
+  String erroSave;
+  if (StorageModel::saveConfigExclusivoSD(candidato, erroSave)) {
+    config = candidato;
+    String dh = sensores.getDataHoraAtual();
+    StorageModel::logExecucao(dh.c_str(), "Parametros de TPA atualizados no SD e memoria interna");
+    esp_task_wdt_reset();
     server.send(200, "application/json", WebViews::renderSuccessJson("Configuracoes de TPA salvas e aplicadas!"));
   } else {
-    server.send(500, "application/json", WebViews::renderErrorJson("Falha ao gravar configuracoes de TPA"));
+    String dh = sensores.getDataHoraAtual();
+    String msgErr = "Erro ao salvar TPA: " + erroSave;
+    StorageModel::logError(dh.c_str(), msgErr.c_str());
+    esp_task_wdt_reset();
+    server.send(500, "application/json", WebViews::renderErrorJson(msgErr.c_str()));
   }
 }
 
 void WebController::handleSaveConfigTemp() {
   logPrintln("[WEB] Recebido POST /api/config_temp");
   esp_task_wdt_reset();
+
+  SystemConfig candidato = config;
 
   if (server.hasArg("plain") && server.arg("plain").length() > 0) {
     StaticJsonDocument<512> doc;
@@ -219,39 +230,44 @@ void WebController::handleSaveConfigTemp() {
       return;
     }
     if (doc.containsKey("temp_controle_ativo")) {
-      config.temp_controle_ativo = doc["temp_controle_ativo"];
+      candidato.temp_controle_ativo = doc["temp_controle_ativo"];
     }
-    config.temp_min_liga = doc["temp_min_liga"] | config.temp_min_liga;
-    config.temp_min_desliga = doc["temp_min_desliga"] | config.temp_min_desliga;
-    config.temp_max_liga = doc["temp_max_liga"] | config.temp_max_liga;
-    config.temp_max_desliga = doc["temp_max_desliga"] | config.temp_max_desliga;
+    candidato.temp_min_liga = doc["temp_min_liga"] | candidato.temp_min_liga;
+    candidato.temp_min_desliga = doc["temp_min_desliga"] | candidato.temp_min_desliga;
+    candidato.temp_max_liga = doc["temp_max_liga"] | candidato.temp_max_liga;
+    candidato.temp_max_desliga = doc["temp_max_desliga"] | candidato.temp_max_desliga;
   } else if (server.args() > 0) {
-    if (server.hasArg("ativo")) config.temp_controle_ativo = (server.arg("ativo") == "1" || server.arg("ativo") == "true");
-    if (server.hasArg("min_liga")) config.temp_min_liga = server.arg("min_liga").toFloat();
-    if (server.hasArg("min_desliga")) config.temp_min_desliga = server.arg("min_desliga").toFloat();
-    if (server.hasArg("max_liga")) config.temp_max_liga = server.arg("max_liga").toFloat();
-    if (server.hasArg("max_desliga")) config.temp_max_desliga = server.arg("max_desliga").toFloat();
+    if (server.hasArg("ativo")) candidato.temp_controle_ativo = (server.arg("ativo") == "1" || server.arg("ativo") == "true");
+    if (server.hasArg("min_liga")) candidato.temp_min_liga = server.arg("min_liga").toFloat();
+    if (server.hasArg("min_desliga")) candidato.temp_min_desliga = server.arg("min_desliga").toFloat();
+    if (server.hasArg("max_liga")) candidato.temp_max_liga = server.arg("max_liga").toFloat();
+    if (server.hasArg("max_desliga")) candidato.temp_max_desliga = server.arg("max_desliga").toFloat();
   } else {
     server.send(400, "application/json", WebViews::renderErrorJson("Payload vazio"));
     return;
   }
 
-  bool ok = StorageModel::saveConfig(config);
-  esp_task_wdt_reset();
-
-  if (ok) {
-    logPrintf("[TEMP-CFG] Salvo: Ativo=%d | Aquec: %.1f->%.1f | Cooler: %.1f->%.1f\n",
-              config.temp_controle_ativo, config.temp_min_liga, config.temp_min_desliga,
-              config.temp_max_liga, config.temp_max_desliga);
+  String erroSave;
+  if (StorageModel::saveConfigExclusivoSD(candidato, erroSave)) {
+    config = candidato;
+    String dh = sensores.getDataHoraAtual();
+    StorageModel::logExecucao(dh.c_str(), "Parametros de Temperatura atualizados no SD e memoria interna");
+    esp_task_wdt_reset();
     server.send(200, "application/json", WebViews::renderSuccessJson("Configuracoes de temperatura salvas com sucesso!"));
   } else {
-    server.send(500, "application/json", WebViews::renderErrorJson("Falha ao gravar configuracoes de temperatura"));
+    String dh = sensores.getDataHoraAtual();
+    String msgErr = "Erro ao salvar Temperatura: " + erroSave;
+    StorageModel::logError(dh.c_str(), msgErr.c_str());
+    esp_task_wdt_reset();
+    server.send(500, "application/json", WebViews::renderErrorJson(msgErr.c_str()));
   }
 }
 
 void WebController::handleSaveConfigNivel() {
   logPrintln("[WEB] Recebido POST /api/config_nivel");
   esp_task_wdt_reset();
+
+  SystemConfig candidato = config;
 
   if (server.hasArg("plain") && server.arg("plain").length() > 0) {
     StaticJsonDocument<512> doc;
@@ -260,31 +276,34 @@ void WebController::handleSaveConfigNivel() {
       return;
     }
     if (doc.containsKey("nivel_auto_ativo")) {
-      config.nivel_auto_ativo = doc["nivel_auto_ativo"];
+      candidato.nivel_auto_ativo = doc["nivel_auto_ativo"];
     }
-    strlcpy(config.nivel_hora_validacao, doc["nivel_hora_validacao"] | config.nivel_hora_validacao, sizeof(config.nivel_hora_validacao));
-    config.nivel_min_toleravel_mm = doc["nivel_min_toleravel_mm"] | config.nivel_min_toleravel_mm;
+    strlcpy(candidato.nivel_hora_validacao, doc["nivel_hora_validacao"] | candidato.nivel_hora_validacao, sizeof(candidato.nivel_hora_validacao));
+    candidato.nivel_min_toleravel_mm = doc["nivel_min_toleravel_mm"] | candidato.nivel_min_toleravel_mm;
   } else if (server.args() > 0) {
-    if (server.hasArg("ativo")) config.nivel_auto_ativo = (server.arg("ativo") == "1" || server.arg("ativo") == "true");
-    if (server.hasArg("hora")) strlcpy(config.nivel_hora_validacao, server.arg("hora").c_str(), sizeof(config.nivel_hora_validacao));
-    if (server.hasArg("tolerancia_mm")) config.nivel_min_toleravel_mm = server.arg("tolerancia_mm").toInt();
+    if (server.hasArg("ativo")) candidato.nivel_auto_ativo = (server.arg("ativo") == "1" || server.arg("ativo") == "true");
+    if (server.hasArg("hora")) strlcpy(candidato.nivel_hora_validacao, server.arg("hora").c_str(), sizeof(candidato.nivel_hora_validacao));
+    if (server.hasArg("tolerancia_mm")) candidato.nivel_min_toleravel_mm = server.arg("tolerancia_mm").toInt();
   } else {
     server.send(400, "application/json", WebViews::renderErrorJson("Payload vazio"));
     return;
   }
 
-  config.ultima_validacao_nivel_epoch = 0;
+  candidato.ultima_validacao_nivel_epoch = 0;
 
-  bool ok = StorageModel::saveConfig(config);
-  esp_task_wdt_reset();
-
-  if (ok) {
-    TelemetryClient::enviarEventoLog("NIVEL", sensores.getDataHoraAtual().c_str(), "Ajuste de nivel atualizado remotamente");
-    logPrintf("[NIVEL-CFG] Salvo: Ativo=%d | Hora=%s | Tolerancia=%u mm\n",
-              config.nivel_auto_ativo, config.nivel_hora_validacao, config.nivel_min_toleravel_mm);
+  String erroSave;
+  if (StorageModel::saveConfigExclusivoSD(candidato, erroSave)) {
+    config = candidato;
+    String dh = sensores.getDataHoraAtual();
+    StorageModel::logExecucao(dh.c_str(), "Ajustes do Nivel da Agua atualizados no SD e memoria interna");
+    esp_task_wdt_reset();
     server.send(200, "application/json", WebViews::renderSuccessJson("Ajustes do nivel da agua salvos com sucesso!"));
   } else {
-    server.send(500, "application/json", WebViews::renderErrorJson("Falha ao gravar ajustes de nivel"));
+    String dh = sensores.getDataHoraAtual();
+    String msgErr = "Erro ao salvar Nivel: " + erroSave;
+    StorageModel::logError(dh.c_str(), msgErr.c_str());
+    esp_task_wdt_reset();
+    server.send(500, "application/json", WebViews::renderErrorJson(msgErr.c_str()));
   }
 }
 
@@ -302,21 +321,29 @@ void WebController::handleSaveConfigWiFi() {
     return;
   }
 
+  SystemConfig candidato = config;
   const char* novoSsid = doc["wifi_ssid"] | "";
   const char* novaSenha = doc["wifi_pass"] | "";
 
   if (strlen(novoSsid) > 0) {
-    strlcpy(config.wifi_ssid, novoSsid, sizeof(config.wifi_ssid));
+    strlcpy(candidato.wifi_ssid, novoSsid, sizeof(candidato.wifi_ssid));
   }
   if (strlen(novaSenha) > 0) {
-    strlcpy(config.wifi_pass, novaSenha, sizeof(config.wifi_pass));
+    strlcpy(candidato.wifi_pass, novaSenha, sizeof(candidato.wifi_pass));
   }
 
-  StorageModel::saveConfig(config);
-  server.send(200, "application/json", WebViews::renderSuccessJson("Configuracoes de Wi-Fi salvas. Reiniciando..."));
-
-  deveReiniciar = true;
-  tempoPedidoRestart = millis();
+  String erroSave;
+  if (StorageModel::saveConfigExclusivoSD(candidato, erroSave)) {
+    config = candidato;
+    StorageModel::logExecucao(sensores.getDataHoraAtual().c_str(), "Configuracoes de Wi-Fi atualizadas no SD e memoria interna");
+    server.send(200, "application/json", WebViews::renderSuccessJson("Configuracoes de Wi-Fi salvas. Reiniciando..."));
+    deveReiniciar = true;
+    tempoPedidoRestart = millis();
+  } else {
+    String msgErr = "Erro ao salvar Wi-Fi: " + erroSave;
+    StorageModel::logError(sensores.getDataHoraAtual().c_str(), msgErr.c_str());
+    server.send(500, "application/json", WebViews::renderErrorJson(msgErr.c_str()));
+  }
 }
 
 void WebController::handleWifiScan() {
@@ -377,28 +404,68 @@ void WebController::handleSaveConfigServidor() {
     return;
   }
 
+  SystemConfig candidato = config;
   if (doc.containsKey("device_nome")) {
-    strlcpy(config.device_nome, doc["device_nome"] | "", sizeof(config.device_nome));
+    strlcpy(candidato.device_nome, doc["device_nome"] | "", sizeof(candidato.device_nome));
   }
   if (doc.containsKey("servidor_ativo")) {
-    config.servidor_ativo = doc["servidor_ativo"];
+    candidato.servidor_ativo = doc["servidor_ativo"];
   }
   if (doc.containsKey("servidor_url")) {
-    strlcpy(config.servidor_url, doc["servidor_url"] | "", sizeof(config.servidor_url));
+    strlcpy(candidato.servidor_url, doc["servidor_url"] | "", sizeof(candidato.servidor_url));
   }
 
-  bool ok = StorageModel::saveConfig(config);
-  if (ok) {
+  String erroSave;
+  if (StorageModel::saveConfigExclusivoSD(candidato, erroSave)) {
+    config = candidato;
     TelemetryClient::init(config);
-    logPrintf("[NET-CFG] Servidor atualizado: Ativo=%d | URL=%s | Nome=%s\n",
-              config.servidor_ativo, config.servidor_url, config.device_nome);
+    String dh = sensores.getDataHoraAtual();
+    StorageModel::logExecucao(dh.c_str(), "Integracao com servidor atualizada no SD e memoria interna");
     if (config.servidor_ativo) {
       TelemetryClient::enviarTelemetria(WebViews::renderStatusJson(sensores, config, tpa, tempCtrl));
     }
     server.send(200, "application/json", WebViews::renderSuccessJson("Integracao com servidor atualizada com sucesso!"));
   } else {
-    server.send(500, "application/json", WebViews::renderErrorJson("Falha ao gravar configuracoes do servidor"));
+    String dh = sensores.getDataHoraAtual();
+    String msgErr = "Erro ao salvar Servidor: " + erroSave;
+    StorageModel::logError(dh.c_str(), msgErr.c_str());
+    server.send(500, "application/json", WebViews::renderErrorJson(msgErr.c_str()));
   }
+}
+
+// Regra 7: Recuperar configuracoes do servidor -> grava no SD -> registra no Historicos Execucao -> reinicia ESP
+void WebController::handleRecuperarBackupServidor() {
+  logPrintln("[WEB] Recebido POST /api/config_recuperar_servidor");
+  esp_task_wdt_reset();
+
+  if (tpa.isEmAndamento()) {
+    server.send(400, "application/json", WebViews::renderErrorJson("Nao e possivel restaurar backup durante TPA/Reposicao"));
+    return;
+  }
+
+  String jsonBackup;
+  String erroMsg;
+  String dh = sensores.getDataHoraAtual();
+
+  if (!TelemetryClient::recuperarBackupConfig(jsonBackup, erroMsg)) {
+    String logErr = "Falha ao recuperar backup do servidor: " + erroMsg;
+    StorageModel::logError(dh.c_str(), logErr.c_str());
+    server.send(502, "application/json", WebViews::renderErrorJson(logErr.c_str()));
+    return;
+  }
+
+  if (!StorageModel::saveConfigJsonDiretoNoSD(jsonBackup, erroMsg)) {
+    String logErr = "Falha ao gravar backup no Cartao SD: " + erroMsg;
+    StorageModel::logError(dh.c_str(), logErr.c_str());
+    server.send(500, "application/json", WebViews::renderErrorJson(logErr.c_str()));
+    return;
+  }
+
+  StorageModel::logExecucao(dh.c_str(), "Backup de configuracoes recuperado do servidor e gravado no Cartao SD. Reiniciando...");
+  server.send(200, "application/json", WebViews::renderSuccessJson("Backup recuperado e gravado no Cartao SD com sucesso! Reiniciando ESP32..."));
+
+  deveReiniciar = true;
+  tempoPedidoRestart = millis();
 }
 
 void WebController::handleResetBoot() {
