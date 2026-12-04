@@ -13,12 +13,12 @@ bool SensorModel::configurarSensorAquario() {
   digitalWrite(PIN_XSHUT_AQUARIO, LOW);
   delay(15);
   digitalWrite(PIN_XSHUT_AQUARIO, HIGH);
-  delay(15);
+  delay(20);
 
-  sensorAq.setTimeout(60);
+  sensorAq.setTimeout(100);
   if (sensorAq.init()) {
     sensorAq.setAddress(ADDR_VL53_AQUARIO);
-    sensorAq.setMeasurementTimingBudget(100000);
+    sensorAq.setMeasurementTimingBudget(50000);
     sensorAq.startContinuous();
     return true;
   }
@@ -30,12 +30,12 @@ bool SensorModel::configurarSensorReservatorio() {
   digitalWrite(PIN_XSHUT_RESERV, LOW);
   delay(15);
   digitalWrite(PIN_XSHUT_RESERV, HIGH);
-  delay(15);
+  delay(20);
 
-  sensorRes.setTimeout(60);
+  sensorRes.setTimeout(100);
   if (sensorRes.init()) {
     sensorRes.setAddress(ADDR_VL53_RESERV);
-    sensorRes.setMeasurementTimingBudget(100000);
+    sensorRes.setMeasurementTimingBudget(50000);
     sensorRes.startContinuous();
     return true;
   }
@@ -45,7 +45,7 @@ bool SensorModel::configurarSensorReservatorio() {
 
 bool SensorModel::initSensors() {
   Wire.begin(21, 22);
-  Wire.setTimeOut(60);
+  Wire.setTimeOut(100);
 
   pinMode(PIN_XSHUT_AQUARIO, OUTPUT);
   pinMode(PIN_XSHUT_RESERV, OUTPUT);
@@ -87,7 +87,7 @@ DiagnosticoI2C SensorModel::reconfigurarSensoresI2C() {
   Wire.end();
   delay(20);
   Wire.begin(21, 22);
-  Wire.setTimeOut(60);
+  Wire.setTimeOut(100);
 
   digitalWrite(PIN_XSHUT_AQUARIO, LOW);
   digitalWrite(PIN_XSHUT_RESERV, LOW);
@@ -203,14 +203,15 @@ uint16_t SensorModel::lerSensorComFiltro(
     return resultado;
   }
 
+  // Tolerância a ruído transitório: exige 5 leituras seguidas inválidas (~10s) antes de reiniciar o sensor
   contadorFalhas++;
-  if (contadorFalhas >= 3) {
+  if (contadorFalhas >= 5) {
     contadorFalhas = 0;
     if (reiniciosConsecutivos < 250) {
       reiniciosConsecutivos++;
     }
 
-    logPrintf("[I2C-XSHUT] Falha no sensor %s (tentativa reinicio #%u). Reiniciando I2C...\n",
+    logPrintf("[I2C-XSHUT] Falha no sensor %s (tentativa reinicio #%u). Reiniciando sensor individual...\n",
               isAquario ? "AQUARIO" : "RESERVATORIO", reiniciosConsecutivos);
 
     uint32_t epochAgora = getEpochAtual();
@@ -224,17 +225,22 @@ uint16_t SensorModel::lerSensorComFiltro(
     }
 
     esp_task_wdt_reset();
-    Wire.end();
-    delay(15);
-    Wire.begin(21, 22);
-    Wire.setTimeOut(60);
 
-    digitalWrite(PIN_XSHUT_AQUARIO, LOW);
-    digitalWrite(PIN_XSHUT_RESERV, LOW);
-    delay(20);
+    // Reinicia APENAS o sensor que falhou, mantendo o outro intacto no seu endereço I2C!
+    bool okIndiv = isAquario ? configurarSensorAquario() : configurarSensorReservatorio();
 
-    configurarSensorAquario();
-    configurarSensorReservatorio();
+    // Só reseta o barramento Wire completo se ambos os sensores estiverem em falha
+    if (!okIndiv && falhasI2CAq > 0 && falhasI2CRes > 0) {
+      Wire.end();
+      delay(15);
+      Wire.begin(21, 22);
+      Wire.setTimeOut(100);
+      digitalWrite(PIN_XSHUT_AQUARIO, LOW);
+      digitalWrite(PIN_XSHUT_RESERV, LOW);
+      delay(20);
+      configurarSensorAquario();
+      configurarSensorReservatorio();
+    }
   }
 
   return 8191;
